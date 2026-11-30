@@ -10,6 +10,12 @@ Richard the same day: "go with recommendations, start phase 1" — rulings 1 to 
 recommended, and parts 0 and A built as **v7.10.59** (see CLAUDE.md for what was built and how it
 was tested). Parts B and C are not built. Section 7 lists the rulings still needed for them.
 
+**Where it stands, 30 November 2026.** On the DEV database: the new proxy and the sign-in SQL are in
+place and were tested there end to end (password, the guard, the admin actions, the Authenticator
+set-up, a used code refused, a trusted device). The code is NOT required: that stays off until it is
+switched on in Settings. The DEV site itself still shows the previous screens, because this branch
+is not merged into `test` yet; sign-in there works as before. PROD is untouched.
+
 ## 1. What Focus does today (checked 22 November)
 
 **Sign-in** (read in `supabase/functions/sb/index.ts`, `index.html`, `time.html`, `log.html`):
