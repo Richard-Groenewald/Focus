@@ -13,8 +13,8 @@ was tested). Parts B and C are not built. Section 7 lists the rulings still need
 **Where it stands, 30 November 2026.** On the DEV database: the new proxy and the sign-in SQL are in
 place and were tested there end to end (password, the guard, the admin actions, the Authenticator
 set-up, a used code refused, a trusted device). The code is NOT required: that stays off until it is
-switched on in Settings. The DEV site itself still shows the previous screens, because this branch
-is not merged into `test` yet; sign-in there works as before. PROD is untouched.
+switched on in Settings. The screens were merged into `test` the same day (pull request 79), so the
+DEV site shows them. PROD is untouched.
 
 ## 1. What Focus does today (checked 22 November)
 
