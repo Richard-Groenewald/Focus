@@ -7,7 +7,7 @@ not an employee (in some cases) so either MS or regular login? can i tie both to
 authenticator?" and "xone email is on 365. i administer it".
 
 Richard the same day: "go with recommendations, start phase 1" — rulings 1 to 5 taken as
-recommended, and parts 0 and A built as **v7.10.58** (see CLAUDE.md for what was built and how it
+recommended, and parts 0 and A built as **v7.10.59** (see CLAUDE.md for what was built and how it
 was tested). Parts B and C are not built. Section 7 lists the rulings still needed for them.
 
 ## 1. What Focus does today (checked 22 November)

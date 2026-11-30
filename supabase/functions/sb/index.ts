@@ -7,7 +7,7 @@
 // crossings per request (~600 ms of pure network for an 18 ms query). Running the
 // proxy here, pinned to the database's own region by the `x-region` header on the
 // Netlify rewrite (netlify.toml), removes the second crossing. The Netlify function
-// stayed deployed as the rollback until v7.10.58, when it was retired: a second proxy
+// stayed deployed as the rollback until v7.10.59, when it was retired: a second proxy
 // without the sign-in guard below would be a way round it.
 //
 // Deployed per Supabase project (prod and test each run their own copy against
@@ -111,7 +111,7 @@ export function passwordPolicyError(p: unknown): string | null {
   return null;
 }
 
-// ── Authenticator code (v7.10.58) ────────────────────────────────────────────
+// ── Authenticator code (v7.10.59) ────────────────────────────────────────────
 // The regular sign-in's second step: a time-based one-time code (RFC 6238 — HMAC-SHA1,
 // 6 digits, a new code every 30 seconds), which is what Microsoft Authenticator and
 // every other code-generator app produce. The code for the step either side of now is
@@ -272,7 +272,7 @@ export async function verifyToken(key: string, token: unknown): Promise<Session 
 // change / forced reset / deactivation). Cached per warm isolate for
 // SESSION_CHECK_MS; a write to system_users through this proxy clears the cache.
 const SESSION_CHECK_MS = 60 * 1000;
-// v7.10.58: the same read also brings the login's permissions (the embed index.html's
+// v7.10.59: the same read also brings the login's permissions (the embed index.html's
 // buildUserContext uses), so the proxy can refuse a write to the access tables that
 // the login may not make. perms is null when only the plain row could be read.
 type SessionEntry = { active: boolean; version: number; perms: string[] | null; admin: boolean; at: number };
@@ -348,7 +348,7 @@ async function requestSession(req: Request): Promise<Session | null> {
   return (await sessionLive(session)) === 'ok' ? session : null;
 }
 
-// ── The sign-in store (v7.10.58) ─────────────────────────────────────────────
+// ── The sign-in store (v7.10.59) ─────────────────────────────────────────────
 // Password hashes, Authenticator secrets, trusted devices and the sign-in policy live
 // in schema focus_auth, which PostgREST does not serve, behind the auth_* functions
 // (sql/add_signin_guard.sql). Those functions answer only a request carrying
@@ -439,7 +439,7 @@ function clientIp(req: Request): string | null {
     || h.get('cf-connecting-ip')
     || null;
 }
-// method (v7.10.58) says how: 'password', 'password+code', 'password+device', and on a
+// method (v7.10.59) says how: 'password', 'password+code', 'password+device', and on a
 // refused attempt which step failed ('password' or 'code'). Sent only by the sign-in
 // path that knows the column exists (it arrives with sql/add_signin_guard.sql).
 async function logSignIn(req: Request, user: any, outcome: string, method?: string): Promise<number | null> {
@@ -463,19 +463,27 @@ const authReply = json;
 // carries a file's bytes — it signs:
 //   POST /files { action:'upload', owner:'deal', owner_id, file_name, size }
 //        -> { ok, path, uploadUrl }  a one-time URL the browser PUTs the file to
-//   GET  /files?download=<attachments.id>
+//   GET  /files?download=<attachments.id> | ?template=<proposal_templates.id> | ?proposal=<proposal_documents.id>
 //        -> { ok, url }              a 5-minute URL that downloads under the file's name
 const FILE_BUCKET = 'attachments';
 const FILE_MAX_BYTES = 50 * 1024 * 1024;
-const FILE_OWNERS: Record<string, string> = { deal: 'deals' };   // a contract or project is the same deals row once secured
+const FILE_OWNERS: Record<string, string> = { deal: 'deals', proposal_template: 'proposal_templates', proposal_document: 'proposal_documents' };   // a contract or project is the same deals row once secured
+// v7.10.58: a Word template file (proposal_templates.docx_path) and an issued proposal's filled file
+// (proposal_documents.docx_path) live in the same bucket; GET /files?template=<id> | ?proposal=<id> sign them.
+const FILE_DOCX: Record<string, string> = { template: 'proposal_templates', proposal: 'proposal_documents' };
 const encPath = (p: string) => String(p).split('/').map(encodeURIComponent).join('/');
 
 async function handleFiles(req: Request, url: URL): Promise<Response> {
   if (req.method === 'GET') {
-    const id = parseInt(url.searchParams.get('download') || '', 10);
+    const docxKind = Object.keys(FILE_DOCX).find(k => url.searchParams.get(k));
+    const id = parseInt(url.searchParams.get(docxKind || 'download') || '', 10);
     if (!id) return authReply(400, { ok: false, error: 'Bad request' });
     let rows: any;
-    try { rows = await sbRest('GET', `/attachments?id=eq.${id}&removed_at=is.null&select=storage_path,file_name`); }
+    try {
+      rows = docxKind
+        ? (await sbRest('GET', `/${FILE_DOCX[docxKind]}?id=eq.${id}&docx_path=not.is.null&select=docx_path,docx_name`)).map((r: any) => ({ storage_path: r.docx_path, file_name: r.docx_name || 'proposal.docx' }))
+        : await sbRest('GET', `/attachments?id=eq.${id}&removed_at=is.null&select=storage_path,file_name`);
+    }
     catch (_e) { return authReply(500, { ok: false, error: 'Files are unavailable right now' }); }
     const f = rows && rows[0];
     if (!f) return authReply(404, { ok: false, error: 'File not found' });
@@ -532,7 +540,7 @@ async function handleFiles(req: Request, url: URL): Promise<Response> {
 // enumerates accounts. Never returns a hash, a salt, or any hint about which half
 // of a wrong pair was wrong.
 //
-// Two stores (v7.10.58). Where sql/add_signin_guard.sql has run, credentials come from
+// Two stores (v7.10.59). Where sql/add_signin_guard.sql has run, credentials come from
 // the auth_* functions and the rules are the new ones (handleAuthVault): no account
 // may be claimed from the login screen, and the Authenticator code applies when the
 // policy says so. Where it has not, handleAuthLegacy is the previous behaviour on the
@@ -834,7 +842,7 @@ async function handleAuthAdmin(req: Request, body: any): Promise<Response> {
 }
 
 // ── Sign-in on the old columns (a database without sql/add_signin_guard.sql) ──
-// The behaviour before v7.10.58, kept whole so the proxy can be deployed ahead of the
+// The behaviour before v7.10.59, kept whole so the proxy can be deployed ahead of the
 // SQL. Once that file has run, the columns read here hold a marker that matches no
 // password, so this path signs nobody in.
 async function handleAuthLegacy(req: Request, body: any, user: any): Promise<Response> {
@@ -988,7 +996,7 @@ export async function handler(req: Request): Promise<Response> {
   // File signing — after the gate, never proxied to PostgREST.
   if (/^\/files\/?$/.test(rel)) return handleFiles(req, url);
 
-  // ── What a browser may ask PostgREST for (v7.10.58) ──
+  // ── What a browser may ask PostgREST for (v7.10.59) ──
   // A table, or rpc/<function>, spelled plainly: a path that needs decoding is refused
   // outright, so no encoding can slip a name past the two rules below.
   const shape = /^\/([A-Za-z0-9_]+)(?:\/([A-Za-z0-9_]+))?\/?$/.exec(rel);

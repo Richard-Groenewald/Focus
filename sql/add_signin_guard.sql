@@ -1,4 +1,4 @@
--- Sign-in guard and Authenticator code (Focus v7.10.58, Richard 2026-11-22: "go with
+-- Sign-in guard and Authenticator code (Focus v7.10.59, Richard 2026-11-22: "go with
 -- recommendations, start phase 1"). Scope: docs/microsoft/SCOPE.md, parts 0 and A.
 --
 -- What this installs

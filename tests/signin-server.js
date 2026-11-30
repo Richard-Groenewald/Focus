@@ -1,4 +1,4 @@
-// Local sign-in server (v7.10.58): the working tree, with /sb/* answered by the REAL proxy
+// Local sign-in server (v7.10.59): the working tree, with /sb/* answered by the REAL proxy
 // (supabase/functions/sb/index.ts, transpiled with esbuild) over the in-memory gateway in
 // tests/fake_postgrest.js. Open the app in mock mode and the login card signs in for real:
 //

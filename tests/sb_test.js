@@ -1,9 +1,9 @@
-// Checks for the Focus proxy, supabase/functions/sb/index.ts (v7.10.58).
+// Checks for the Focus proxy, supabase/functions/sb/index.ts (v7.10.59).
 //   node tests/sb_test.js
 // The TypeScript is transpiled with esbuild (the build's own dependency) and run in Node, whose
 // fetch / Request / WebCrypto are the ones the Edge runtime offers. The Supabase gateway is
 // tests/fake_postgrest.js; the cryptography is real.
-// (Until v7.10.58 this file tested netlify/functions/sb.js, the proxy's retired Netlify copy.)
+// (Until v7.10.59 this file tested netlify/functions/sb.js, the proxy's retired Netlify copy.)
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
@@ -432,6 +432,15 @@ t('a permission change bites at once; an override counts; unreadable permissions
   assert.strictEqual((await call('PATCH', '/system_users?id=eq.999', { token: tok.admin, body: {} })).status, 503);
   assert.strictEqual((await call('GET', '/system_users', { token: tok.admin })).status, 200, 'reads carry on');
   assert.strictEqual((await call('PATCH', '/deals?id=eq.1', { token: tok.admin, body: {} })).status, 200);
+});
+t('the files route still answers behind the session gate (attachments, Word templates, issued proposals)', async () => {
+  const tok = await staff();
+  for (const q of ['download=5', 'template=5', 'proposal=5']) {
+    assert.strictEqual((await call('GET', '/files?' + q)).status, 401, q + ' without a session');
+    const r = await call('GET', '/files?' + q, { token: tok.thandi });
+    assert.deepStrictEqual([r.status, r.json.error], [404, 'File not found'], q);
+  }
+  assert.ok(upstream(/^\/proposal_templates$/).length === 1 && upstream(/^\/proposal_documents$/).length === 1 && upstream(/^\/attachments$/).length === 1);
 });
 t('permsOf: roles, overrides, Admin', async () => {
   const row = { user_roles: [{ roles: { name: 'Sales', role_permissions: [{ permissions: { name: 'a' } }, { permissions: { name: 'b' } }] } },

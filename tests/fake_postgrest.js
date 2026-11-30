@@ -7,7 +7,7 @@
 //   • user_sessions       the sign-in log;  settings: the environment label;
 //   • anything else       an empty list, recorded in db.calls.
 // `vault: false` is a database that has not run add_signin_guard.sql: the auth_* functions are
-// absent (404 PGRST202) and passwords sit on system_users, as before v7.10.58.
+// absent (404 PGRST202) and passwords sit on system_users, as before v7.10.59.
 // Keep the rules here in step with the SQL file: this is what the tests judge the proxy against.
 
 function makeFake(opts) {
