@@ -156,6 +156,14 @@ permissions work.
   running lasts up to 24 hours unless the login is also deactivated in Focus (60 seconds).
 - **Daily use:** the Focus session still lasts 24 hours. A browser that is still signed in to
   Microsoft gets back in with one click and no typing.
+- **Automatic, no click (Richard, 30 November: "if one is logged into ms on your pc, access should
+  be automatically granted").** To be built with part B, proposed so: a device on which the person
+  last signed in with Microsoft sends them to Microsoft by itself when Focus opens, and Microsoft
+  sends them straight back signed in — no click, no typing, about a second. It does NOT happen
+  right after the person presses Sign out (the login card shows, with the Microsoft button),
+  on a device that has never signed in with Microsoft, or for a login set to regular only. The
+  browser must itself be signed in to the Xone Microsoft account (Edge with the work account, or
+  any browser that has signed in to Microsoft 365); where it is not, Microsoft asks once.
 - **Emergency:** keep one Admin on `either` with a regular password and code, in case Microsoft
   or the registration is unavailable.
 
