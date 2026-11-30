@@ -226,6 +226,16 @@ Steps 1 to 3 are needed for part B. Step 4 can wait for part C.
 6. Optional: under **Enterprise applications** → Focus CRM → Properties, set "Assignment
    required" to Yes and assign the people who may use it.
 
+**Done by Richard, 30 November 2026** (steps 1 and 2): the application "Focus CRM" is registered in
+Xone's directory, single organisation, with no client secret.
+
+- Application (client) ID: `16246b75-84db-44da-9e65-e33fef1e2c12`
+- Directory (tenant) ID: `4c6e08f5-f081-4283-ad90-57168fbba5ad`
+
+Neither is a secret. Part B sets them on each Supabase project as the proxy's settings. At the
+time of the screenshot one single-page redirect address was registered; step 3 wants six in all
+(the three PROD addresses and the three DEV addresses). Steps 4 to 6 are still to do.
+
 ## 6. Phasing and effort
 
 | Phase | Content | Effort |
