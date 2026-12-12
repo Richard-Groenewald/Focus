@@ -218,6 +218,7 @@ html[data-device="phone"] .topbar-title{font-size:15px;line-height:1.2;}
 html[data-device="phone"] .topbar-sub{font-size:11px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
 html[data-device="phone"] .topbar-actions{flex-wrap:wrap;justify-content:flex-end;gap:6px;}
 html[data-device="phone"] #sidebar-toggle{display:inline-flex !important;margin-right:10px;padding:8px 10px;}
+html[data-device="phone"] #nav-back-btn{margin-right:6px;padding:8px 10px;}
 html[data-device="phone"] .vchip-bar{padding:8px 12px;overflow-x:auto;flex-wrap:nowrap;}
 html[data-device="phone"] .content{padding:10px;}
 html[data-device="phone"] .card-body{padding:12px;}
@@ -951,7 +952,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
     <button class="btn btn-primary" id="login-setpw-btn" style="display:none;width:100%;justify-content:center;padding:11px;" onclick="submitNewPassword()">Set Password</button>
     <div style="margin-top:8px;">
               <div class="env-label" style="font-size:13px;font-weight:800;letter-spacing:0.08em;color:var(--navy);"></div>
-              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.73 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
+              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.74 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
             </div>
     <!-- PWA install: hidden automatically when already running as the installed app -->
     <div id="pwa-install-wrap" style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px;">
@@ -991,7 +992,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
       </div>
       <div style="margin-top:8px;display:flex;flex-direction:column;gap:3px;align-items:flex-start;">
         <div class="env-label" style="font-size:10px;font-weight:800;letter-spacing:0.08em;color:rgba(255,255,255,0.7);"></div>
-        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.73 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
+        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.74 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
       </div>
     </div>
   </aside>
@@ -1005,6 +1006,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
          padding:8px 18px;background:#FEF3C7;border-bottom:2px solid #E9C46A;color:#7A5B10;font-size:13px;font-weight:600;"></div>
     <div class="topbar">
       <div style="display:flex;align-items:center;">
+        <button id="nav-back-btn" class="btn btn-ghost btn-sm" onclick="navBack()" style="display:none;margin-right:10px;white-space:nowrap;" title="Back to the page you came from">← Back</button>
         <button id="sidebar-toggle" class="btn btn-sm" onclick="toggleSidebar()" style="display:none;margin-right:14px;">☰ Menu</button>
         <div>
           <div class="topbar-title" id="page-title">People</div>
@@ -4433,11 +4435,45 @@ function applyViewerScopeDefaults() {
   if (_dashScopeOptions().includes('all')) seed(_dashScopeKey(), 'all');
 }
 
+// ── Back button (v7.10.74, Richard: "for every page in focus, provide a back button, top left, that
+// will take you to the page you came from"). In-app history of the sidebar pages: every showPage to a
+// DIFFERENT page pushes the page it left, ← Back (#nav-back-btn, the leftmost thing in the top bar)
+// pops it and shows it again, and the button is hidden while there is nothing to go back to — at
+// sign-in, after a masquerade switch, and once the history is used up. The deal, lead, quote and plan
+// overlays keep their own ← Back (they close onto the page beneath, which is where they came from).
+let _navHistory = [];          // page keys left behind, oldest first
+let _navGoingBack = false;     // a showPage run by navBack never pushes
+let _navFresh = true;          // the first page after a sign-in or a user switch has nothing before it
+const NAV_HISTORY_MAX = 50;
+function navHistoryReset() { _navHistory = []; _navFresh = true; navBackPaint(); }
+function navHistoryPush(prevPage, page) {
+  if (_navFresh) { _navFresh = false; return; }
+  if (_navGoingBack || !prevPage || prevPage === page || !PAGES[prevPage]) return;
+  _navHistory.push(prevPage);
+  if (_navHistory.length > NAV_HISTORY_MAX) _navHistory.shift();
+}
+function navBack() {
+  if (!_navHistory.length) return;
+  const prev = _navHistory.pop();
+  _navGoingBack = true;
+  try { showPage(prev); } finally { _navGoingBack = false; }
+  navBackPaint();
+}
+function navBackPaint() {
+  const b = document.getElementById('nav-back-btn');
+  if (!b) return;
+  const prev = _navHistory.length ? _navHistory[_navHistory.length - 1] : null;
+  b.style.display = prev ? '' : 'none';
+  b.title = prev && PAGES[prev] ? 'Back to ' + PAGES[prev].title : 'Back to the page you came from';
+}
+
 function showPage(page) {
   if (page === 'next_actions') page = 'activity_types';   // v7.10.13: the Next Actions page merged into Activity Types
-  currentPage = page;
   const cfg = PAGES[page];
   if (!cfg) return;
+  navHistoryPush(currentPage, page);   // v7.10.74: the page being left goes onto the Back history
+  currentPage = page;
+  navBackPaint();
   _logActivity(page);   // v7.9.85: pages visited
   applyViewerScopeDefaults();
 
@@ -24086,6 +24122,7 @@ async function startMasquerade() {
     closeModal();
     applyUserContextChrome();
     showStatus('Now working as ' + ctx.name);
+    navHistoryReset();   // v7.10.74: another person's pages are not this one's history
     await showPage('dashboard');
   } catch (e) {
     showStatus('Could not switch user: ' + e.message, 'error');
@@ -24101,6 +24138,7 @@ async function endMasquerade() {
     realUser = null;
     applyUserContextChrome();
     showStatus('Back as yourself');
+    navHistoryReset();
     await showPage('dashboard');
   } catch (e) {
     showStatus('Could not switch back: ' + e.message, 'error');
@@ -24160,6 +24198,7 @@ async function enterApp(userId) {
   _dashPrefs = null;         // v7.10.50: this login's dashboard preferences are read from the database on the first dashboard
   _ciState = null; _contractsRows = null; setTimeout(contractsIntegrityLoad, 0);   // v7.10.53: the Contracts tick, from a slim read in the background
   realUser = null;            // a fresh sign-in is never a masquerade
+  navHistoryReset();          // v7.10.74: the Back history starts empty at every sign-in
 
   document.getElementById('login-screen').style.display = 'none';
   document.getElementById('main-app').style.display = 'flex';
@@ -24197,6 +24236,7 @@ function doLogout() {
   _saveSession(null);
   currentUser = null;
   realUser = null;
+  navHistoryReset();   // v7.10.74
   document.getElementById('main-app').style.display = 'none';
   document.getElementById('login-screen').style.display = 'flex';
   const un = document.getElementById('login-username'); if (un) un.value = '';
