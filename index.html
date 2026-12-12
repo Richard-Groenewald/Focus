@@ -951,7 +951,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
     <button class="btn btn-primary" id="login-setpw-btn" style="display:none;width:100%;justify-content:center;padding:11px;" onclick="submitNewPassword()">Set Password</button>
     <div style="margin-top:8px;">
               <div class="env-label" style="font-size:13px;font-weight:800;letter-spacing:0.08em;color:var(--navy);"></div>
-              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.72 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
+              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.73 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
             </div>
     <!-- PWA install: hidden automatically when already running as the installed app -->
     <div id="pwa-install-wrap" style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px;">
@@ -991,7 +991,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
       </div>
       <div style="margin-top:8px;display:flex;flex-direction:column;gap:3px;align-items:flex-start;">
         <div class="env-label" style="font-size:10px;font-weight:800;letter-spacing:0.08em;color:rgba(255,255,255,0.7);"></div>
-        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.72 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
+        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.73 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
       </div>
     </div>
   </aside>
@@ -8090,9 +8090,11 @@ let _pp = { plan: null, deal: null, org: null, milestones: [], tasks: [], member
             links: [], holidays: new Set(), sched: null, schedTab: 'gantt', zoom: 'week', critOn: true,     // v7.10.33 schedule
             teamNew: null, affil: {}, draft: false, full: false,   // v7.10.34: the outside-resource form, person → organisation, a plan on an open deal
             collapsed: new Set(), compact: false, tree: null };     // v7.10.43: collapsed task groups, the compact grid, the memoised task tree
-const PP_TASK_STATUS = [['todo', 'To do'], ['in_progress', 'In progress'], ['blocked', 'Blocked'], ['done', 'Done']];
+const PP_TASK_STATUS = [['todo', 'To do'], ['in_progress', 'In progress'], ['blocked', 'Blocked'], ['delayed', 'Delayed'], ['done', 'Done']];   // v7.10.73: Delayed (sql/add_task_status_delayed.sql)
 const PP_PLAN_STATUS = [['planning', 'Planning'], ['active', 'Active'], ['delayed', 'Delayed'], ['on_hold', 'On hold'], ['complete', 'Complete']];   // v7.10.68: Delayed (sql/add_plan_status_delayed.sql)
 const PP_DELAYED_MISSING_MSG = 'Delayed is not allowed on this database yet — run sql/add_plan_status_delayed.sql.';
+const PP_TASK_DELAYED_MISSING_MSG = 'Delayed is not allowed on tasks on this database yet — run sql/add_task_status_delayed.sql.';   // v7.10.73
+function ppDelayedRefused(e, status) { return status === 'delayed' && /23514|check constraint/i.test((e && e.message) || ''); }
 const PP_HEALTH = { ontrack: ['On track', '#DCFCE7', '#166534'], atrisk: ['At risk', '#FEF3C7', '#92400E'], late: ['Late', '#FEE2E2', '#991B1B'], delayed: ['Delayed', '#FFEDD5', '#9A3412'], complete: ['Complete', '#E0E7FF', '#3730A3'], hold: ['On hold', '#F1F5F9', '#475569'],
                     draft: ['Draft', '#EDE9FE', '#5B21B6'], sandbox: ['Sandbox', '#F5F0E6', '#3D3524'] };   // v7.10.34: a plan on an open deal, a practice plan
 const PP_SANDBOX_CAP = 5;
@@ -8131,6 +8133,7 @@ function ppHealth(plan, milestones, tasks, draft) {
   (milestones || []).forEach(m => { if (m.status !== 'done' && m.due_date) dues.push(String(m.due_date).slice(0, 10)); });
   (tasks || []).forEach(t => { if (t.status !== 'done' && t.due_date) dues.push(String(t.due_date).slice(0, 10)); });
   if (dues.some(d => d < today)) return { key: 'late', label: 'Late' };
+  if ((tasks || []).some(t => t.status === 'delayed')) return { key: 'delayed', label: 'Delayed' };   // v7.10.73: a task marked Delayed, after Late and ahead of At risk
   if (dues.some(d => d <= soonISO)) return { key: 'atrisk', label: 'At risk' };
   return { key: 'ontrack', label: 'On track' };
 }
@@ -9052,7 +9055,7 @@ async function ppTaskSave() {
     if (d.parent_task_id) await ppSchedCommit({ quiet: true });   // the new group's span and the links into it
   } catch (e) {
     if (/parent_task_id|42703|PGRST204/.test(e.message) && d.parent_task_id) { _ppGroupsMissing = true; showStatus(PP_GROUPS_MISSING_MSG, 'error'); }
-    else showStatus('Task not saved: ' + e.message, 'error');
+    else showStatus('Task not saved: ' + (ppDelayedRefused(e, d.status) ? PP_TASK_DELAYED_MISSING_MSG : e.message), 'error');
   }
   finally { _pp.busy = false; }
 }
@@ -9104,7 +9107,7 @@ async function ppTaskSetStatus(id, status) {
   Object.assign(t, body); ppSchedDirty();
   ppRepaintSection('pp-tasks', ppTasksHtml(ppCanEdit())); ppRepaintSection('pp-milestones', ppMilestonesHtml(ppCanEdit()));
   try { const rows = await api('project_tasks', 'PATCH', body, 'id=eq.' + id); if (rows && rows[0]) Object.assign(t, rows[0]); await ppMsSync(); }
-  catch (e) { Object.assign(t, was); showStatus('Not saved: ' + e.message, 'error'); ppRepaintSection('pp-tasks', ppTasksHtml(ppCanEdit())); ppRepaintSection('pp-milestones', ppMilestonesHtml(ppCanEdit())); }
+  catch (e) { Object.assign(t, was); showStatus('Not saved: ' + (ppDelayedRefused(e, status) ? PP_TASK_DELAYED_MISSING_MSG : e.message), 'error'); ppRepaintSection('pp-tasks', ppTasksHtml(ppCanEdit())); ppRepaintSection('pp-milestones', ppMilestonesHtml(ppCanEdit())); }
 }
 function ppBoardHtml(edit) {
   const today = _today();
@@ -9122,7 +9125,7 @@ function ppBoardHtml(edit) {
       ${ms ? '<div style="font-size:10px;color:var(--navy);margin-top:4px;text-transform:uppercase;letter-spacing:.04em;font-weight:700;">' + escHtml(ms) + '</div>' : ''}
     </div>`;
   };
-  return `<div class="pp-board" style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;">${PP_TASK_STATUS.map(s => {
+  return `<div class="pp-board" style="display:grid;grid-template-columns:repeat(${PP_TASK_STATUS.length},minmax(0,1fr));gap:12px;">${PP_TASK_STATUS.map(s => {
     const list = _pp.tasks.filter(t => t.status === s[0] && !ppIsSummary(t));   // v7.10.43: a group has no card
     return `<div class="pp-col" data-status="${s[0]}" ondragover="ppColDragOver(event)" ondragleave="ppColDragLeave(event)" ondrop="ppColDrop(event, '${s[0]}')" style="background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);padding:10px;min-height:160px;">
       <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--navy);margin-bottom:8px;display:flex;justify-content:space-between;"><span>${s[1]}</span><span style="color:var(--text3);">${list.length}</span></div>
@@ -9413,7 +9416,7 @@ function ppRollup(id) {
   let w = 0, acc = 0;
   L.forEach(t => { const d = Math.max(ppTaskDur(t), 0.0001); w += d; acc += ppPct(t) * d; });
   const pct = w ? Math.round(acc / w) : 0;
-  const status = L.length && L.every(t => t.status === 'done') ? 'done' : L.some(t => t.status !== 'todo') ? 'in_progress' : 'todo';
+  const status = L.length && L.every(t => t.status === 'done') ? 'done' : L.some(t => t.status === 'delayed') ? 'delayed' : L.some(t => t.status !== 'todo') ? 'in_progress' : 'todo';   // v7.10.73: a delayed leaf delays its group
   return { pct, status, hours: L.reduce((a, t) => a + (+t.est_hours || 0), 0), leaves: L };
 }
 function ppTaskDone(t) { return ppIsSummary(t) ? ppRollup(t.id).status === 'done' : t.status === 'done'; }
