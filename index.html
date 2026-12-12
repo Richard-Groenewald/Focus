@@ -949,7 +949,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
     <button class="btn btn-primary" id="login-setpw-btn" style="display:none;width:100%;justify-content:center;padding:11px;" onclick="submitNewPassword()">Set Password</button>
     <div style="margin-top:8px;">
               <div class="env-label" style="font-size:13px;font-weight:800;letter-spacing:0.08em;color:var(--navy);"></div>
-              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.67 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
+              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.68 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
             </div>
     <!-- PWA install: hidden automatically when already running as the installed app -->
     <div id="pwa-install-wrap" style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px;">
@@ -989,7 +989,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
       </div>
       <div style="margin-top:8px;display:flex;flex-direction:column;gap:3px;align-items:flex-start;">
         <div class="env-label" style="font-size:10px;font-weight:800;letter-spacing:0.08em;color:rgba(255,255,255,0.7);"></div>
-        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.67 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
+        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.68 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
       </div>
     </div>
   </aside>
@@ -8089,8 +8089,9 @@ let _pp = { plan: null, deal: null, org: null, milestones: [], tasks: [], member
             teamNew: null, affil: {}, draft: false, full: false,   // v7.10.34: the outside-resource form, person → organisation, a plan on an open deal
             collapsed: new Set(), compact: false, tree: null };     // v7.10.43: collapsed task groups, the compact grid, the memoised task tree
 const PP_TASK_STATUS = [['todo', 'To do'], ['in_progress', 'In progress'], ['blocked', 'Blocked'], ['done', 'Done']];
-const PP_PLAN_STATUS = [['planning', 'Planning'], ['active', 'Active'], ['on_hold', 'On hold'], ['complete', 'Complete']];
-const PP_HEALTH = { ontrack: ['On track', '#DCFCE7', '#166534'], atrisk: ['At risk', '#FEF3C7', '#92400E'], late: ['Late', '#FEE2E2', '#991B1B'], complete: ['Complete', '#E0E7FF', '#3730A3'], hold: ['On hold', '#F1F5F9', '#475569'],
+const PP_PLAN_STATUS = [['planning', 'Planning'], ['active', 'Active'], ['delayed', 'Delayed'], ['on_hold', 'On hold'], ['complete', 'Complete']];   // v7.10.68: Delayed (sql/add_plan_status_delayed.sql)
+const PP_DELAYED_MISSING_MSG = 'Delayed is not allowed on this database yet — run sql/add_plan_status_delayed.sql.';
+const PP_HEALTH = { ontrack: ['On track', '#DCFCE7', '#166534'], atrisk: ['At risk', '#FEF3C7', '#92400E'], late: ['Late', '#FEE2E2', '#991B1B'], delayed: ['Delayed', '#FFEDD5', '#9A3412'], complete: ['Complete', '#E0E7FF', '#3730A3'], hold: ['On hold', '#F1F5F9', '#475569'],
                     draft: ['Draft', '#EDE9FE', '#5B21B6'], sandbox: ['Sandbox', '#F5F0E6', '#3D3524'] };   // v7.10.34: a plan on an open deal, a practice plan
 const PP_SANDBOX_CAP = 5;
 const PP_SANDBOX_MISSING_MSG = 'The project sandbox is not installed on this database yet — run sql/add_project_sandbox.sql.';
@@ -8112,7 +8113,7 @@ function ppPersonName(id, people) {
   return p ? [p.first_name, p.last_name].filter(Boolean).join(' ') : '';
 }
 // Health, one rule for the list, the deal tab and the plan page: Complete when the plan says so,
-// On hold when it says so, Late when an OPEN milestone or task is past its due date, At risk when
+// On hold or Delayed when it says so (v7.10.68), Late when an OPEN milestone or task is past its due date, At risk when
 // one falls due within PP_AT_RISK_DAYS, else On track.
 function ppHealth(plan, milestones, tasks, draft) {
   if (!plan) return null;
@@ -8120,6 +8121,7 @@ function ppHealth(plan, milestones, tasks, draft) {
   if (draft) return { key: 'draft', label: 'Draft' };          // v7.10.34: no Late / At risk while the deal is still open
   if (plan.status === 'complete') return { key: 'complete', label: 'Complete' };
   if (plan.status === 'on_hold') return { key: 'hold', label: 'On hold' };
+  if (plan.status === 'delayed') return { key: 'delayed', label: 'Delayed' };   // v7.10.68: the PM's own word, ahead of the date-driven Late / At risk
   const today = _today();
   const soon = new Date(today + 'T00:00:00'); soon.setDate(soon.getDate() + PP_AT_RISK_DAYS);
   const soonISO = soon.toISOString().slice(0, 10);
@@ -8299,7 +8301,7 @@ async function renderProjectsPage() {
     const sub = document.getElementById('page-sub');
     const drafts = rows.filter(r => r.draft).length;
     if (sub) sub.textContent = rows.length + ' project plan' + (rows.length === 1 ? '' : 's') + (rows.length ? ' · ' + rows.filter(r => r.health.key === 'late').length + ' late · ' + rows.filter(r => r.health.key === 'atrisk').length + ' at risk' + (drafts ? ' · ' + drafts + ' draft' + (drafts === 1 ? '' : 's') + ' on open opportunities' : '') : '');
-    const HEALTH_ORDER = { late: 0, atrisk: 1, ontrack: 2, hold: 3, complete: 4, draft: 5 };
+    const HEALTH_ORDER = { late: 0, delayed: 1, atrisk: 2, ontrack: 3, hold: 4, complete: 5, draft: 6 };
     makeSortableFilterableTable({
       tableId: 'pm_projects', headRoot: head, bodyRoot: body,
       columns: [
@@ -8621,7 +8623,10 @@ async function ppPlanField(col, value) {
     Object.assign(p, rows && rows[0] ? rows[0] : body);
     const t = document.getElementById('pp-title'); if (t) { t.textContent = p.name; t.title = p.name; }
     const hh = document.getElementById('pp-health'); if (hh) hh.innerHTML = ppHealthTag(ppHealth(p, _pp.milestones, _pp.tasks, _pp.draft));
-  } catch (e) { showStatus('Not saved: ' + e.message, 'error'); ppPaint(); }
+  } catch (e) {
+    const delayedRefused = col === 'status' && value === 'delayed' && /23514|check constraint/i.test(e.message || '');   // v7.10.68: code before SQL
+    showStatus('Not saved: ' + (delayedRefused ? PP_DELAYED_MISSING_MSG : e.message), 'error'); ppPaint();
+  }
 }
 function ppRepaintSection(id, html) { const el = document.getElementById(id); if (el) el.innerHTML = html; const hh = document.getElementById('pp-health'); if (hh) hh.innerHTML = ppHealthTag(ppHealth(_pp.plan, _pp.milestones, _pp.tasks)); }
 function ppBusy() { if (_pp.edit) { showStatus('Save or cancel the open row first', 'error'); return true; } if (_pp.teamNew) { showStatus('Finish or cancel the new person first', 'error'); return true; } return false; }
