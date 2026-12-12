@@ -951,7 +951,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
     <button class="btn btn-primary" id="login-setpw-btn" style="display:none;width:100%;justify-content:center;padding:11px;" onclick="submitNewPassword()">Set Password</button>
     <div style="margin-top:8px;">
               <div class="env-label" style="font-size:13px;font-weight:800;letter-spacing:0.08em;color:var(--navy);"></div>
-              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.73 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
+              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.74 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
             </div>
     <!-- PWA install: hidden automatically when already running as the installed app -->
     <div id="pwa-install-wrap" style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px;">
@@ -991,7 +991,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
       </div>
       <div style="margin-top:8px;display:flex;flex-direction:column;gap:3px;align-items:flex-start;">
         <div class="env-label" style="font-size:10px;font-weight:800;letter-spacing:0.08em;color:rgba(255,255,255,0.7);"></div>
-        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.73 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
+        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.74 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
       </div>
     </div>
   </aside>
@@ -16144,6 +16144,118 @@ function pgDocxShiftSchedule(grades) {
   return caption('Weekdays schedule', true) + table(chunks[0]) + caption('Weekend and public holiday schedule', false) + table(chunks[1]);
 }
 // The quote's data for the Word file: lists for row loops and the generated tables.
+// ── The quote table in Word, in the shift schedule's format language (v7.10.74, Richard 2026-12-12: "using the table format
+// language for shift schedules and the example for a manpower based quote, generate a table for inclusion in the quote generation
+// process"). The lines, colours, sizes and row heights are those of pgDocxShiftSchedule as his "table exampe ii.docx" rules them
+// (Xone-blue frame sz 6, red quarter-point inner lines, a red header row and a navy row parted by white quarter-point lines, a grey
+// band per heading with no line above or below, post and grade merged over the post's rows in F2F2F2, the Day / Night label cell with
+// no line on any side, every row exactly 0.45 cm and the navy row 0.3 cm). Two shapes over pgPricing()'s groups:
+//   mode 'monthly'   — one row per post: Post Description · Grade · Officers · Monthly (excl. VAT)
+//   mode 'per_shift' — one row per shift row (pbPostShiftRows): Post Description · Grade · Day / Night · Nº · Start · End · Days · Shifts per month · Rate per officer per shift · Monthly
+// then a sub-total per heading (while there is more than one), the five total lines (the incl. VAT line navy with white text) and
+// the non-post groups (workforce support items, contract equipment, site mobility) as bands of their own with their lines.
+// small: the split schedule's smaller type (body 7pt, rows 0.45 / 0.3 cm at that size) — always for the ten-column per-shift table, and for the
+// monthly table when the two print together, so the sizes are consistent (Richard's rule for a split schedule).
+function pgDocxQuoteTable(pr, mode, small) {
+  const perShift = mode === 'per_shift'; small = small || perShift;
+  const RED = 'FA0A11', NAVY = '003057', GREY = 'F2F2F2', BAND = 'BBBBBB', LIGHT = 'E3E3E3', DARK = '808080';
+  const OUTER = { color: NAVY, sz: 6 }, INNER = { color: RED, sz: 2 }, NONE = { nil: true }, WHITE = { color: 'FFFFFF', sz: 2 }, WW = { left: WHITE, right: WHITE };
+  const NOLINE = { top: NONE, left: NONE, bottom: NONE, right: NONE };
+  const bdr = (side, b) => b.nil ? '<w:' + side + ' w:val="nil"/>' : '<w:' + side + ' w:val="single" w:sz="' + b.sz + '" w:space="0" w:color="' + b.color + '"/>';
+  const sz = small ? 14 : 18, SZ = { red: sz + 2, navy: sz - 2, band: sz + 2 };   // body 9pt, red row and band 10pt bold, navy row 8pt (the schedule's single-table sizes); 7 / 8 / 6 small
+  const ROW_H = small ? 256 : 329, NAVY_H = small ? 168 : 216;                   // 0.45 cm and 0.3 cm (scaled with the larger type), as the schedule
+  // columns (twips; the sum is the schedule's 9 176 so both tables sit the same width on the page)
+  const w = perShift ? [1500, 560, 520, 440, 520, 520, 1420, 700, 1400, 1596] : [5676, 800, 1000, 1700];
+  const money = n => pgMoney(pbRound2(+n || 0));
+  const cell = (text, o) => {
+    o = o || {};
+    const b = o.b || {};
+    const borders = '<w:tcBorders>' + ['top', 'left', 'bottom', 'right'].map(s => bdr(s, b[s] || INNER)).join('') + '</w:tcBorders>';
+    const shd = o.fill ? '<w:shd w:val="clear" w:color="auto" w:fill="' + o.fill + '"/>' : '';
+    const tcPr = '<w:tcPr>' + (o.w ? '<w:tcW w:w="' + o.w + '" w:type="dxa"/>' : '') + (o.span > 1 ? '<w:gridSpan w:val="' + o.span + '"/>' : '') +
+      (o.vmerge ? (o.vmerge === 'restart' ? '<w:vMerge w:val="restart"/>' : '<w:vMerge/>') : '') + borders + shd + '<w:vAlign w:val="center"/></w:tcPr>';
+    const rPr = '<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/>' + (o.bold ? '<w:b/>' : '') + (o.italic ? '<w:i/>' : '') + (o.color ? '<w:color w:val="' + o.color + '"/>' : '') +
+      '<w:sz w:val="' + (o.sz || sz) + '"/><w:szCs w:val="' + (o.sz || sz) + '"/></w:rPr>';
+    const sp = o.tight ? 0 : 30;
+    const pPr = '<w:pPr><w:spacing w:before="' + sp + '" w:after="' + sp + '"/><w:jc w:val="' + (o.jc || 'center') + '"/></w:pPr>';
+    const t = String(text == null ? '' : text);
+    return '<w:tc>' + tcPr + '<w:p>' + pPr + (t ? '<w:r>' + rPr + '<w:t xml:space="preserve">' + _xmlEsc(t) + '</w:t></w:r>' : '<w:r>' + rPr + '</w:r>') + '</w:p></w:tc>';
+  };
+  const trH = (h, rule) => '<w:trHeight w:val="' + h + '" w:hRule="' + rule + '"/>';
+  const trRow = '<w:trPr><w:cantSplit/>' + trH(ROW_H, 'exact') + '</w:trPr>';
+  const trOne = '<w:trPr><w:cantSplit/>' + trH(ROW_H, 'atLeast') + '</w:trPr>';   // a post on ONE line: at least the row height, so a long name wraps rather than clips (a merged cell has its rows to wrap into)
+  const trHead = h => '<w:trPr><w:tblHeader/><w:cantSplit/>' + trH(h, 'exact') + '</w:trPr>';
+  const ncols = w.length, span = { span: ncols };
+  const rows = [];   // [trPr, [[text, o], …], tag]
+  const red = (l, i, o) => [l, Object.assign({ fill: RED, bold: true, color: 'FFFFFF', sz: SZ.red, w: w[i], b: WW }, o || {})];
+  const navy = (l, i) => [l, { fill: NAVY, color: 'FFFFFF', w: w[i], sz: SZ.navy, tight: true, b: WW }];
+  if (perShift) {
+    rows.push([trHead(ROW_H), [red('Post Description', 0, { span: 3, jc: 'left' }), red('Nº', 3), red('Start', 4), red('End', 5), red('Days', 6), red('Shifts', 7), red('Rate', 8), red('Monthly', 9)], 'red']);
+    rows.push([trHead(NAVY_H), [navy('', 0), navy('Grade', 1), navy('', 2), navy('officers', 3), navy('', 4), navy('', 5), navy('staffed', 6), navy('per month', 7), navy('per officer per shift', 8), navy('excl. VAT', 9)], 'navy']);
+  } else {
+    rows.push([trHead(ROW_H), [red('Post Description', 0, { span: 2, jc: 'left' }), red('Officers', 2), red('Monthly', 3)], 'red']);
+    rows.push([trHead(NAVY_H), [navy('', 0), navy('Grade', 1), navy('required', 2), navy('excl. VAT', 3)], 'navy']);
+  }
+  const band = name => rows.push([trRow, [[name, { span: ncols, fill: BAND, bold: true, jc: 'left', sz: SZ.band, b: { top: NONE, bottom: NONE } }]], 'band']);
+  const amount = (label, value, o) => {   // a sub-total or total line: the label over every column but the last, the figure right-aligned
+    o = o || {};
+    rows.push([trRow, [[label, Object.assign({ span: ncols - 1, jc: 'left', w: w.slice(0, -1).reduce((a, x) => a + x, 0) }, o)], [money(value), Object.assign({ jc: 'right', w: w[ncols - 1] }, o)]], o.tag || 'sum']);
+  };
+  pr.groups.forEach(g => {
+    if (!g.posts.length) return;
+    band(g.name);
+    g.posts.forEach(p => {
+      if (!perShift || g.other) {
+        // one line: the post, its grade, the officers it is priced for, its monthly price (a non-post line carries no grade and no officers)
+        const first = [[p.name, { fill: GREY, jc: 'left', w: w[0] }], [g.other ? '' : (p.grade || ''), { fill: GREY, w: w[1] }]];
+        if (perShift) rows.push([trOne, first.concat([['', { fill: GREY, w: w[2], b: NOLINE }], ['', { w: w[3] }], [g.other ? 'Monthly charge, not per shift' : 'Monthly charge', { span: 5, italic: true, color: '666666', w: w[4] + w[5] + w[6] + w[7] + w[8] }], [money(p.monthly), { jc: 'right', w: w[9] }]]), 'post']);
+        else rows.push([trOne, first.concat([[g.other ? '' : String(p.officers), { w: w[2] }], [money(p.monthly), { jc: 'right', w: w[3] }]]), 'post']);
+        return;
+      }
+      const rs = Array.isArray(p.shiftRows) ? p.shiftRows : [];
+      if (!rs.length) {   // no shift carries a rate: the monthly amount on one line, the reason in the Days column
+        rows.push([trOne, [[p.name, { fill: GREY, jc: 'left', w: w[0] }], [p.grade || '', { fill: GREY, w: w[1] }], ['', { fill: GREY, w: w[2], b: NOLINE }], ['', { w: w[3] }],
+          [(p.phOnly || []).length ? 'Staffed on public holidays only – monthly charge' : 'No shifts scheduled – monthly charge', { span: 5, italic: true, color: '666666', w: w[4] + w[5] + w[6] + w[7] + w[8] }], [money(p.monthly), { jc: 'right', w: w[9] }]], 'post']);
+        return;
+      }
+      const n = rs.length;
+      rs.forEach((r, i) => {
+        const vm = n > 1 ? (i === 0 ? 'restart' : 'continue') : '';
+        const label = r.label || '', dark = /night/i.test(label) || (n > 1 && i === n - 1 && !/day/i.test(label));
+        const tag = { fill: dark ? DARK : LIGHT, color: dark ? 'FFFFFF' : NAVY, w: w[2], b: NOLINE };
+        rows.push([n > 1 ? trRow : trOne, [[i === 0 ? p.name : '', { vmerge: vm, fill: GREY, jc: 'left', w: w[0] }], [i === 0 ? (p.grade || '') : '', { vmerge: vm, fill: GREY, w: w[1], b: { right: NONE } }],
+          [label, tag], [String(r.officers), { w: w[3], b: { left: NONE } }], [r.start || '', { w: w[4] }], [r.end || '', { w: w[5] }],
+          [pbDaysLabel(r.days || []), { w: w[6] }], [(+r.perMonth || 0).toFixed(2), { w: w[7] }], [money(r.rate), { jc: 'right', w: w[8] }], [money(r.monthly), { jc: 'right', w: w[9] }]], 'post']);
+      });
+    });
+    if (pr.groups.filter(x => x.posts.length).length > 1) amount('Sub-total — ' + g.name, g.sub, { fill: GREY, bold: true });
+  });
+  amount('Monthly total (excl. VAT)', pr.monthly, { bold: true });
+  amount('VAT @ ' + pr.vatPct + '%', pr.vat, {});
+  amount('Monthly total (incl. VAT)', pr.inclVat, { fill: NAVY, color: 'FFFFFF', bold: true, tag: 'total' });
+  amount('Contract value over ' + pr.months + ' months (excl. VAT)', pr.contract, { bold: true });
+  if (pr.setupOnceOff) amount('Setup and equipment, once-off (excl. VAT)', pr.setupOnceOff, {});
+  const tblBorders = '<w:tblBorders>' + ['top', 'left', 'bottom', 'right'].map(s => bdr(s, OUTER)).join('') + bdr('insideH', INNER) + bdr('insideV', INNER) + '</w:tblBorders>';
+  const grid = '<w:tblGrid>' + w.map(x => '<w:gridCol w:w="' + x + '"/>').join('') + '</w:tblGrid>';
+  let t = '<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/>' + tblBorders + '<w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="50" w:type="dxa"/><w:right w:w="50" w:type="dxa"/></w:tblCellMar><w:tblLook w:val="04A0"/></w:tblPr>' + grid;
+  rows.forEach((r, ri) => {
+    t += '<w:tr>' + r[0] + r[1].map((c, ci) => {
+      const o = Object.assign({}, c[1]), b = Object.assign({}, o.b || {});
+      const prev = ri > 0 ? rows[ri - 1][2] : '', next = ri < rows.length - 1 ? rows[ri + 1][2] : '';
+      if (prev === 'band' || prev === 'red') b.top = NONE; if (next === 'band' || next === 'navy') b.bottom = NONE;
+      if (r[2] === 'band') { b.top = NONE; b.bottom = NONE; } if (r[2] === 'red') b.bottom = NONE; if (r[2] === 'navy') b.top = NONE;
+      if (r[2] === 'total') { b.left = WHITE; b.right = WHITE; }   // the navy total line is parted like the navy row
+      if (ri === 0) b.top = OUTER; if (ri === rows.length - 1) b.bottom = OUTER;
+      if (ci === 0) b.left = OUTER; if (ci === r[1].length - 1) b.right = OUTER;
+      o.b = b; return cell(c[0], o);
+    }).join('') + '</w:tr>';
+  });
+  return t + '</w:tbl>';
+}
+// A caption above a quote table, as the split schedule's.
+function pgDocxQuoteCaption(text, first) {
+  return '<w:p><w:pPr><w:keepNext/><w:spacing w:before="' + (first ? 0 : 200) + '" w:after="60"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:b/><w:color w:val="003057"/><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr><w:t xml:space="preserve">' + _xmlEsc(text) + '</w:t></w:r></w:p>';
+}
 function pgDocxData(pr) {
   const grades = allData['quote_grades'] || [], unif = allData['quote_uniform_types'] || [];
   const posts = [], lines = [], shifts = [];
@@ -16160,16 +16272,14 @@ function pgDocxData(pr) {
       'shift.public_holidays': typeof r.ph !== 'boolean' ? '' : (r.phText || (r.ph ? 'also staffed on public holidays' : 'not staffed on public holidays')),
       'shift.officers': String(r.officers), 'shift.per_month': (+r.perMonth || 0).toFixed(2), 'shift.rate': pgMoney(pbRound2(r.rate)), 'shift.monthly': pgMoney(r.monthly) }));
   }));
-  const totals = [
-    { cells: ['Monthly total (excl. VAT)', pgMoney(pr.monthly)], kind: 'tot' }, { cells: ['VAT @ ' + pr.vatPct + '%', pgMoney(pr.vat)], kind: 'tot' },
-    { cells: ['Monthly total (incl. VAT)', pgMoney(pr.inclVat)], kind: 'total' }, { cells: ['Contract value over ' + pr.months + ' months (excl. VAT)', pgMoney(pr.contract)], kind: 'tot' }];
-  if (pr.setupOnceOff) totals.push({ cells: ['Setup and equipment, once-off (excl. VAT)', pgMoney(pr.setupOnceOff)], kind: 'tot' });
   const tables = {};
+  // The quote table in the schedule's format language (v7.10.74), following the quote's price basis as the HTML pgRenderPricing does:
+  // monthly → one line per post; per shift → one line per shift row (monthly where the calculation carries no shift rows); both → the two tables under captions.
   tables.pricing = () => {
-    const rows = [];
-    pr.groups.forEach(g => { rows.push({ cells: [g.name], kind: 'group' }); g.posts.forEach(p => rows.push({ cells: [p.name, g.other ? '' : String(p.officers), pgMoney(p.monthly)] }));
-      if (pr.groups.length > 1) rows.push({ cells: ['Sub-total — ' + g.name, pgMoney(g.sub)], kind: 'sub' }); });
-    return pgDocxTable([{ label: 'Post', w: 5400 }, { label: 'Officers', w: 1400, right: true }, { label: 'Monthly (excl. VAT)', w: 2400, right: true }], rows.concat(totals));
+    const basis = pr.basis || 'monthly';
+    if (basis === 'monthly' || !pr.perShift) return pgDocxQuoteTable(pr, 'monthly');
+    if (basis === 'per_shift') return pgDocxQuoteTable(pr, 'per_shift');
+    return pgDocxQuoteCaption('Monthly prices', true) + pgDocxQuoteTable(pr, 'monthly', true) + pgDocxQuoteCaption('Rates per shift', false) + pgDocxQuoteTable(pr, 'per_shift');
   };
   tables.posts = () => {
     const rows = [];
@@ -16177,16 +16287,7 @@ function pgDocxData(pr) {
       h.posts.forEach(p => rows.push({ cells: [p.name + (p.description ? '\n' + p.description : ''), (unif.find(u => +u.id === +p.uniform_id) || {}).name || '—', pgShiftPattern(p), String(pbNoPerShift(p)), String(pbOfficersForPost(p))] })); });
     return pgDocxTable([{ label: 'Post', w: 2600 }, { label: 'Uniform', w: 1400 }, { label: 'Shift pattern', w: 2800 }, { label: 'Officers per shift', w: 1200, right: true }, { label: 'Officers required', w: 1200, right: true }], rows);
   };
-  tables.shift_rates = () => {
-    const rows = [];
-    pr.groups.forEach(g => { rows.push({ cells: [g.name], kind: 'group' });
-      g.posts.forEach(p => { const rs = !g.other && Array.isArray(p.shiftRows) ? p.shiftRows : [];
-        if (!rs.length) rows.push({ cells: [p.name, p.grade || '', g.other ? 'Monthly charge, not per shift' : 'No shifts scheduled – monthly charge', '', '', '', '', pgMoney(p.monthly)] });
-        rs.forEach((r, i) => rows.push({ cells: [i ? '' : p.name, i ? '' : (p.grade || ''), (r.label || '') + ' ' + (r.start || '') + '–' + (r.end || '') + (r.hours != null ? ' (' + pbFormatHrs(+r.hours) + ')' : ''),
-          pbDaysLabel(r.days || []), String(r.officers), (+r.perMonth || 0).toFixed(2), pgMoney(pbRound2(r.rate)), pgMoney(r.monthly)] })); });
-      if (pr.groups.length > 1) rows.push({ cells: ['Sub-total — ' + g.name, pgMoney(g.sub)], kind: 'sub' }); });
-    return pgDocxTable([{ label: 'Post', w: 1700 }, { label: 'Grade', w: 700 }, { label: 'Shift', w: 1500 }, { label: 'Days', w: 1300 }, { label: 'Officers per shift', w: 900, right: true }, { label: 'Shifts per month', w: 900, right: true }, { label: 'Rate per officer per shift', w: 1200, right: true }, { label: 'Monthly (excl. VAT)', w: 1200, right: true }], rows.concat(totals));
-  };
+  tables.shift_rates = () => pr.perShift ? pgDocxQuoteTable(pr, 'per_shift') : pgDocxQuoteTable(pr, 'monthly');
   // The schedule follows the proposal's own rule (pbShiftScheduleHtml): one table while every post's
   // Monday to Friday is the same day, else the weekdays day by day and a second table for Saturdays,
   // Sundays and public holidays — "Weekdays" must never stand for a Monday the other days differ from.
