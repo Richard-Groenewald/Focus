@@ -679,6 +679,8 @@ td.rev-past { background:#EEF0F3; }
 .pg-sec { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:5px 4px; border-bottom:1px solid var(--border); font-size:13px; }
 .pg-sec.off .pg-sec-title { color:var(--text3); text-decoration:line-through; }
 .pg-sec.editing { background:#FFF8DC; }
+.pg-move { display:inline-flex; gap:2px; } .pg-move .pb-btn.xs { padding:0 5px; min-width:0; line-height:18px; }
+.pg-order-note { font-size:11px; color:var(--text3); padding:4px; }
 .pg-sec-title { flex:1; cursor:pointer; color:var(--navy); display:flex; align-items:center; gap:6px; min-width:0; }
 .pg-dot { width:7px; height:7px; border-radius:50%; background:var(--red); display:inline-block; }
 .pg-kind { font-size:10px; color:var(--text3); border:1px solid var(--border); border-radius:3px; padding:0 4px; text-transform:uppercase; letter-spacing:.04em; }
@@ -949,7 +951,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
     <button class="btn btn-primary" id="login-setpw-btn" style="display:none;width:100%;justify-content:center;padding:11px;" onclick="submitNewPassword()">Set Password</button>
     <div style="margin-top:8px;">
               <div class="env-label" style="font-size:13px;font-weight:800;letter-spacing:0.08em;color:var(--navy);"></div>
-              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.71 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
+              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.72 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
             </div>
     <!-- PWA install: hidden automatically when already running as the installed app -->
     <div id="pwa-install-wrap" style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px;">
@@ -989,7 +991,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
       </div>
       <div style="margin-top:8px;display:flex;flex-direction:column;gap:3px;align-items:flex-start;">
         <div class="env-label" style="font-size:10px;font-weight:800;letter-spacing:0.08em;color:rgba(255,255,255,0.7);"></div>
-        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.71 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
+        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.72 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
       </div>
     </div>
   </aside>
@@ -14297,11 +14299,11 @@ function pbChecklistOverrideCancel(postId, kind) {
 let _pgMissing = false;           // proposal_templates absent (404 / PGRST205) → tab hidden
 let _pgRpcMissing = false;        // rpc/issue_proposal absent (404 / PGRST202) → Issue stays disabled
 const PG_DOC_COLS = 'id,quote_id,template_id,snapshot_id,version,status,proposal_ref,issued_at,issued_by,valid_until,content_json,owner_id,created_at,updated_at';
-let pgState = { templates: [], sections: [], docs: [], draft: null, snapshot: null, templateId: null, overrides: {}, editing: null, ctx: null, ctxFor: null };
+let pgState = { templates: [], sections: [], docs: [], draft: null, snapshot: null, templateId: null, overrides: {}, order: null, editing: null, ctx: null, ctxFor: null };
 function pgReset(o) {
   const docs = (o.docs || []).slice().sort((a, b) => b.version - a.version);
   pgState = { templates: o.templates || [], sections: o.sections || [], docs, draft: docs.find(d => d.status === 'draft') || null,
-    snapshot: o.snapshot || null, templateId: null, overrides: {}, editing: null, ctx: null, ctxFor: null };
+    snapshot: o.snapshot || null, templateId: null, overrides: {}, order: null, editing: null, ctx: null, ctxFor: null };
   const def = pgState.templates.find(t => t.is_default) || pgState.templates[0];
   // A new draft after an issue starts from the issued version's template — while that template is still
   // on offer: one since made inactive is not loaded, and the next version then starts on the default.
@@ -14321,6 +14323,9 @@ function pgSeedFromLast(st) {
   const ov = !st.draft && prev && +prev.template_id === +st.templateId && prev.content_json && prev.content_json.overrides;
   st.overrides = {};
   if (ov) Object.keys(ov).forEach(k => { const o = ov[k] || {}; st.overrides[k] = { included: o.included !== false, body: o.body == null ? null : o.body }; });
+  // v7.10.72: the last version's own section order starts the next one too (on the same template)
+  const so = !st.draft && prev && +prev.template_id === +st.templateId && prev.content_json && prev.content_json.section_order;
+  st.order = Array.isArray(so) && so.length ? so.slice() : null;
   st.seeded = Object.keys(st.overrides).length > 0;
   st.seedFrom = st.seeded ? prev : null;
 }
@@ -14330,8 +14335,47 @@ function pgApplyDraftSections(rows) {
   if (!pgState.draft) return pgSeedFromLast();   // no draft, no rows of its own: the tab shows what the next version starts from
   pgState.overrides = {}; pgState.seeded = false; pgState.seedFrom = null;
   (rows || []).forEach(r => { pgState.overrides[r.section_key] = { included: r.included !== false, body: r.body_override }; });
+  const so = pgState.draft.content_json && pgState.draft.content_json.section_order;   // v7.10.72: the draft's own section order
+  pgState.order = Array.isArray(so) && so.length ? so.slice() : null;
 }
-function pgSections() {
+// v7.10.72: the sections in the order chosen for THIS proposal (pgState.order, a list of keys), else as the
+// template has them. A section the list does not name (added to the template since) follows the named ones
+// in the template's order; a name no section carries is ignored. One rule for the built-in and the Word list.
+function pgApplyOrder(list) {
+  const o = pgState.order; if (!o || !o.length) return list;
+  const pos = new Map(o.map((k, i) => [k, i]));
+  return list.map((s, i) => ({ s, i, r: pos.has(s.section_key) ? pos.get(s.section_key) : o.length + i })).sort((a, b) => (a.r - b.r) || (a.i - b.i)).map(x => x.s);
+}
+function pgOrderCustom() { const o = pgState.order; if (!o || !o.length) return false; const nat = pgWordTemplate() ? pgWordSectionsNatural() : pgSectionsNatural(); return pgApplyOrder(nat).some((s, i) => s.section_key !== nat[i].section_key); }
+async function pgMoveSection(key, dir) {
+  const list = (pgWordTemplate() ? pgWordSections() : pgSections()).map(s => s.section_key);
+  const i = list.indexOf(key), j = i + dir;
+  if (i < 0 || j < 0 || j >= list.length) return;
+  list.splice(i, 1); list.splice(j, 0, key);
+  await pgSetOrder(list);
+}
+async function pgResetOrder() { await pgSetOrder(null); }
+// The order lives on the draft row (content_json.section_order) and freezes into the issued version with
+// the rest of its content, so the next version starts from it (pgSeedFromLast). null = the template's order.
+async function pgSetOrder(keys) {
+  const st = pgState;
+  try {
+    const d = await pgEnsureDraft();
+    const content = Object.assign({}, d.content_json || {});
+    if (keys && keys.length) content.section_order = keys; else delete content.section_order;
+    const at = new Date().toISOString();
+    await api('proposal_documents', 'PATCH', { content_json: content, updated_at: at }, 'id=eq.' + d.id, { prefer: 'return=minimal' });
+    d.content_json = content; d.updated_at = at; st.order = keys && keys.length ? keys.slice() : null;
+  } catch (e) { showStatus('Could not save the section order: ' + e.message, 'error'); }
+  if (pgState === st) renderQuoteEditor();
+}
+function pgMoveBtnsHtml(key, i, n) {
+  if (n < 2) return '';
+  return '<span class="pg-move"><button class="pb-btn xs" title="Move up"' + (i === 0 ? ' disabled' : '') + ' onclick="pgMoveSection(\'' + pbEsc(key) + '\', -1)">&#9650;</button>' +
+    '<button class="pb-btn xs" title="Move down"' + (i === n - 1 ? ' disabled' : '') + ' onclick="pgMoveSection(\'' + pbEsc(key) + '\', 1)">&#9660;</button></span>';
+}
+function pgSections() { return pgApplyOrder(pgSectionsNatural()); }
+function pgSectionsNatural() {
   return pgState.sections.filter(s => +s.template_id === +pgState.templateId && s.kind !== 'word')
     .sort((a, b) => (a.display_order - b.display_order) || (a.id - b.id))
     .map(s => {
@@ -14872,7 +14916,7 @@ function renderProposalTab() {
   const wordTpl = pgWordTemplate();   // v7.10.58: a template carrying a .docx prints from the Word file
   const secs = wordTpl ? pgWordSections() : pgSections();
   const tplOpts = pgState.templates.map(t => '<option value="' + t.id + '" ' + (+t.id === +pgState.templateId ? 'selected' : '') + '>' + pbEsc(t.name) + (t.active === false ? ' (inactive)' : '') + '</option>').join('');
-  const list = secs.map(s => {
+  const list = secs.map((s, si) => {
     const editing = pgState.editing === s.section_key;
     const editable = wordTpl ? s.written : s.kind !== 'generated';
     const locked = s.mandatory || (wordTpl && !s.okWhen);
@@ -14883,6 +14927,7 @@ function renderProposalTab() {
         (s.customised ? '<span class="pg-dot" title="Customised for this proposal"></span>' : '') +
         (wordTpl ? (s.written ? '<span class="pg-kind">write</span>' : '') + (s.only_when ? '<span class="pg-kind" title="Only when ' + pbEsc(PG_ONLY_WHEN[s.only_when] || s.only_when) + '">when</span>' : '')
           : s.kind === 'generated' ? '<span class="pg-kind">auto</span>' : s.kind === 'prompt' ? '<span class="pg-kind">write</span>' : '') + '</span>' +
+      pgMoveBtnsHtml(s.section_key, si, secs.length) +
       (editable ? '<button class="pb-btn xs" onclick="pgEdit(\'' + pbEsc(s.section_key) + '\')">' + (editing ? 'Close' : 'Edit') + '</button>' : '') +
       (editing ? '<div class="pg-editor"><textarea id="pg-edit-body" rows="10">' + pbEsc(s.body_effective || '') + '</textarea>' +
         '<div class="pg-editor-actions"><button class="pb-btn primary small" onclick="pgSaveEdit(\'' + pbEsc(s.section_key) + '\')">Save</button>' +
@@ -14898,6 +14943,7 @@ function renderProposalTab() {
           (pgCurrentIssued() ? ' · <strong>' + pbEsc(pgCurrentIssued().proposal_ref) + ' v' + pbEsc(pgCurrentIssued().version) + '</strong> issued ' + pbEsc(String(pgCurrentIssued().issued_at || '').slice(0, 10)) : '') + '</div></div>' +
       (wordTpl ? pgEditedBoxHtml() : '') +
       '<div class="pg-sec-list' + (wordTpl && pgEditedDocx() ? ' pg-overridden' : '') + '">' + list + '</div>' +
+      (pgOrderCustom() ? '<div class="pg-order-note">Sections in an order of your own for this proposal' + (wordTpl ? ' (a heading number typed into the Word file does not renumber; Word\'s own numbering does)' : '') + ' · <a href="#" onclick="event.preventDefault(); pgResetOrder()">Back to the template\'s order</a></div>' : '') +
       '<div class="pg-actions">' +
         (wordTpl ? '<button class="btn btn-primary" id="pg-word-btn" onclick="pgWordDownload()" title="Fill the Word template with this quote and download it">Download Word</button>' +
             (pbQ.is_sandbox ? '' : '<button class="btn btn-secondary" id="pg-edited-btn" onclick="pgEditedDocxPick()" title="Edited the downloaded file in Word? Upload it here: Issue then numbers your file as it is">' + (pgEditedDocx() ? 'Replace the edited file' : 'Replace with my edited file') + '</button>' +
@@ -14907,7 +14953,8 @@ function renderProposalTab() {
         (pgState.draft ? '<button class="btn btn-ghost btn-sm" onclick="pgDiscardDraft()">Discard draft</button>' : '') +
       '</div>' +
       pgHistoryPanel() +
-      (wordTpl ? '<div class="pg-muted" style="font-size:11px;margin-top:8px;">Word template: the preview is an outline — the layout is Word\'s. Open the downloaded file in Word to see it as the client will.</div>' : '') +
+      (wordTpl ? '<div class="pg-muted" style="font-size:11px;margin-top:8px;">Word template: the preview is an outline — the layout is Word\'s. Open the downloaded file in Word to see it as the client will. ' +
+        '<a href="#" data-pg-tpl-btn="' + wordTpl.id + '" onclick="event.preventDefault(); pgOpenTemplateDocx(' + wordTpl.id + ')" title="The template file itself, every section, nothing filled in">Download the template file</a></div>' : '') +
     '</div>' +
     '<div class="pg-preview" id="pg-preview"><p style="color:var(--text3);padding:30px;">Rendering…</p></div>' +
   '</div>';
@@ -14933,10 +14980,11 @@ async function pgSetTemplate(id) {
     // A template switch drops the old sections' overrides — they belong to the other template.
     try {
       const ed = pgState.draft.docx_path ? { name: pgState.draft.docx_name || 'edited proposal.docx' } : null;   // judged on the row: the template has already changed above
-      await apiPatch('proposal_documents', pgState.draft.id, Object.assign({ template_id: id, updated_at: new Date().toISOString() }, ed ? { docx_path: null, docx_name: null, content_json: _pgContentWithout(pgState.draft, 'edited_docx') } : {}));
+      const content = _pgContentWithout(pgState.draft, 'section_order'); if (ed) delete content.edited_docx;   // the order and the edited file belong to the other template
+      await apiPatch('proposal_documents', pgState.draft.id, Object.assign({ template_id: id, updated_at: new Date().toISOString(), content_json: content }, ed ? { docx_path: null, docx_name: null } : {}));
       await api('proposal_document_sections', 'DELETE', null, 'document_id=eq.' + pgState.draft.id);
-      pgState.draft.template_id = id; pgState.overrides = {};
-      if (ed) { pgState.draft.docx_path = null; pgState.draft.docx_name = null; pgState.draft.content_json = _pgContentWithout(pgState.draft, 'edited_docx'); showStatus('The edited Word file "' + ed.name + '" was made on the other template and no longer applies', 'error'); }
+      pgState.draft.template_id = id; pgState.overrides = {}; pgState.order = null; pgState.draft.content_json = content;
+      if (ed) { pgState.draft.docx_path = null; pgState.draft.docx_name = null; showStatus('The edited Word file "' + ed.name + '" was made on the other template and no longer applies', 'error'); }
     } catch (e) { showStatus('Could not switch template: ' + e.message, 'error'); }
   }
   renderQuoteEditor();
@@ -14951,8 +14999,8 @@ function pgEnsureDraft() {
   if (!st.draftP) st.draftP = (async () => {
     try {
       if (!st.draft) {
-        const r = await apiPost('proposal_documents', { quote_id: pbQ.id, template_id: st.templateId, status: 'draft', version: pgNextVersion(),
-          owner_id: currentUser.personId, created_by: currentUser.personId });
+        const r = await apiPost('proposal_documents', Object.assign({ quote_id: pbQ.id, template_id: st.templateId, status: 'draft', version: pgNextVersion(),
+          owner_id: currentUser.personId, created_by: currentUser.personId }, st.order ? { content_json: { section_order: st.order.slice() } } : {}));
         st.draft = r[0];
         st.docs.unshift(st.draft);
       }
@@ -15106,6 +15154,7 @@ function pgBuildContent(ctx, rendered) {
     sections: (pgWordTemplate() ? pgWordSections() : pgSections()).map(s => ({ key: s.section_key, title: s.title, kind: s.kind, included: s.included, body: s.kind === 'generated' ? null : s.body_effective })),
     word_template: pgWordTemplate() ? { name: pgWordTemplate().name, file: pgWordTemplate().docx_name, path: pgWordTemplate().docx_path } : undefined,
     overrides: JSON.parse(JSON.stringify(pgState.overrides)),   // its own copy: the tab keeps working on pgState.overrides
+    section_order: pgState.order ? pgState.order.slice() : undefined,   // v7.10.72: the order chosen for this proposal; the next version starts from it
     pricing: rendered.pricing,
     snapshot_id: pgState.snapshot ? pgState.snapshot.id : null,
     contact_person_id: ctx.contact ? ctx.contact.personId : null,
@@ -16388,8 +16437,18 @@ function pgDocxFill(parts, opts) {
     for (let k = cuts.length - 1; k >= 0; k--) x = x.slice(0, cuts[k][0]) + x.slice(cuts[k][1]);
     return x;
   };
-  blocks.forEach((b, i) => {
-    const sec = bySec[i];
+  // ORDER (v7.10.72). opts.order names the sections in the order they print. The front matter (the blocks
+  // before the first Heading 1) stays first, the body's own sectPr last, and each section moves WHOLE —
+  // its blocks keep their order inside it, so its page-section break, bookmarks and fields travel with it.
+  // A section the list does not name follows the named ones in the file's order.
+  const seq = blocks.map((b, i) => i);
+  if (opts.order && opts.order.length) {
+    const pos = new Map(opts.order.map((k, i) => [k, i])), nat = new Map(an.sections.map((s, i) => [s.key, i]));
+    const rank = i => { const sct = bySec[i]; if (!sct) return blocks[i].tag === 'w:sectPr' ? 1e9 : -1; return pos.has(sct.key) ? pos.get(sct.key) : opts.order.length + (nat.get(sct.key) || 0); };
+    seq.sort((a, b) => (rank(a) - rank(b)) || (a - b));
+  }
+  seq.forEach(i => {
+    const b = blocks[i], sec = bySec[i];
     if (b.tag === 'w:sectPr') {   // the body's own: the last page section
       if (lastBreak && since === 0 && ((lastBreak.bare && !lastBreak.kept) || droppedAfter)) {
         const o = out[lastBreak.at], p = o.lastIndexOf(lastBreak.sect);
@@ -16564,7 +16623,8 @@ function pgOnlyWhenOk(code) {
   return true;
 }
 // The template's word sections with their effective state for THIS quote.
-function pgWordSections() {
+function pgWordSections() { return pgApplyOrder(pgWordSectionsNatural()); }
+function pgWordSectionsNatural() {
   // A heading that carries a merge field ("{{client.name}} Risk landscape") reads with its value once
   // the quote's context is in, and without the braces until then.
   let f = null;
@@ -16631,6 +16691,7 @@ async function pgWordPlan() {
   const haveRow = new Set(secs.map(s => s.section_key));
   docx.analysis.sections.forEach(a => { if (!haveRow.has(a.key)) include.add(a.key); });
   const write = {}; secs.forEach(s => { if (s.written) write[s.section_key] = s.body_effective; });
+  const order = st.order ? st.order.slice() : null;   // v7.10.72: the sections in this proposal's own order
   const data = pgDocxData(pr), tables = {};
   Object.keys(data.tables).forEach(k => { const xml = data.tables[k](); tables[k] = () => xml; });
   const state = pgWordPricingState(pr);
@@ -16640,7 +16701,7 @@ async function pgWordPlan() {
   const build = async (ref, validUntil) => {
     const f = Object.assign({}, fields, { 'proposal.ref': ref || 'DRAFT' });
     if (validUntil) { const v = pgFmtDate(validUntil); f['proposal.valid_until'] = v; f['quote.valid_until'] = v; }   // the date the transaction fixed
-    const r = pgDocxFill(docx.parts, { include, write, fields: f, data: { lists: data.lists, tables }, analysis: docx.analysis, notice: ref ? null : state.notice });
+    const r = pgDocxFill(docx.parts, { include, write, order, fields: f, data: { lists: data.lists, tables }, analysis: docx.analysis, notice: ref ? null : state.notice });
     const changed = {}; Object.keys(r.changed).forEach(n => { changed[(docx.actual && docx.actual[n]) || n] = r.changed[n]; });
     return { blob: await pgZipWrite(docx.entries, changed), unknown: r.unknown, name: nameFor(ref), fields: f, sections: secs };
   };
@@ -16957,6 +17018,23 @@ async function pgOpenDocx(id) {
   finally { _pgOpening.delete(id); pgOpenDocxMark(id); }
 }
 
+// v7.10.72: the template's own Word file, whole and unfilled — from the Proposal tab and the admin box.
+const _pgTplOpening = new Set();
+async function pgOpenTemplateDocx(id) {
+  id = +id;
+  if (_pgTplOpening.has(id)) return;
+  _pgTplOpening.add(id);
+  const bs = () => document.querySelectorAll('[data-pg-tpl-btn="' + id + '"]');
+  bs().forEach(b => { b.dataset.label = b.textContent; b.textContent = 'Fetching…'; if (b.tagName === 'BUTTON') b.disabled = true; });
+  try {
+    const t = (pgState.templates || []).find(x => +x.id === id) || (pgAdmin.templates || []).find(x => +x.id === id);
+    const resp = await fetch(await pgFilesUrl('template', id));
+    if (!resp.ok) throw new Error('the file store answered ' + resp.status);
+    pgSaveBlob(await resp.blob(), (t && t.docx_name) || 'template.docx');
+  } catch (e) { showStatus('Could not download the template file: ' + e.message, 'error'); }
+  finally { _pgTplOpening.delete(id); bs().forEach(b => { b.textContent = b.dataset.label || 'Download'; b.disabled = false; }); }
+}
+
 // ── Admin: the Word file on a template ───────────────────────────────────────
 function pgAdminWordBoxHtml(tpl) {
   const ready = pgWordColumnsReady();
@@ -16978,7 +17056,7 @@ function pgAdminWordBoxHtml(tpl) {
     (ready ? '<div style="display:flex;gap:6px;align-items:center;">' +
       '<input type="file" id="pg-word-file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" style="display:none;" onchange="const f = this.files[0]; this.value = \'\'; pgAdminWordUpload(' + tpl.id + ', f)">' +
       '<button class="btn btn-secondary btn-sm"' + dis + ' onclick="document.getElementById(\'pg-word-file\').click()">' + (has ? 'Replace file' : 'Upload .docx') + '</button>' +
-      (has ? '<button class="btn btn-ghost btn-sm"' + dis + ' onclick="pgAdminWordRead(' + tpl.id + ')">Re-read sections</button><button class="btn btn-danger btn-sm"' + dis + ' onclick="pgAdminWordRemove(' + tpl.id + ')">Remove</button>' : '') +
+      (has ? '<button class="btn btn-ghost btn-sm" data-pg-tpl-btn="' + tpl.id + '"' + dis + ' onclick="pgOpenTemplateDocx(' + tpl.id + ')" title="Download the template file as it was uploaded">Download</button><button class="btn btn-ghost btn-sm"' + dis + ' onclick="pgAdminWordRead(' + tpl.id + ')">Re-read sections</button><button class="btn btn-danger btn-sm"' + dis + ' onclick="pgAdminWordRemove(' + tpl.id + ')">Remove</button>' : '') +
       '<span id="pg-word-status" class="pg-muted">' + pbEsc(busy && +pgAdmin.wordBusy === +tpl.id ? pgAdmin.wordStatus || '' : '') + '</span></div>' : '') +
   '</div>';
 }
