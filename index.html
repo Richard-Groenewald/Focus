@@ -952,7 +952,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
     <button class="btn btn-primary" id="login-setpw-btn" style="display:none;width:100%;justify-content:center;padding:11px;" onclick="submitNewPassword()">Set Password</button>
     <div style="margin-top:8px;">
               <div class="env-label" style="font-size:13px;font-weight:800;letter-spacing:0.08em;color:var(--navy);"></div>
-              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.75 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
+              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.76 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
             </div>
     <!-- PWA install: hidden automatically when already running as the installed app -->
     <div id="pwa-install-wrap" style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px;">
@@ -992,7 +992,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
       </div>
       <div style="margin-top:8px;display:flex;flex-direction:column;gap:3px;align-items:flex-start;">
         <div class="env-label" style="font-size:10px;font-weight:800;letter-spacing:0.08em;color:rgba(255,255,255,0.7);"></div>
-        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.75 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
+        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.76 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
       </div>
     </div>
   </aside>
@@ -2293,7 +2293,9 @@ function _mockParseParams(params) {
 }
 function _mockMatch(row, filters) {
   return filters.every(f => {
-    const cell = row[f.col];
+    // v7.10.76: a JSON path column (`row_data->>accessory_id`) reads the key inside the JSON cell, as PostgREST does.
+    const arrow = f.col.indexOf('->>');
+    const cell = arrow < 0 ? row[f.col] : (row[f.col.slice(0, arrow)] || {})[f.col.slice(arrow + 3)];
     switch (f.op) {
       case 'eq':  return _mockLooseEq(cell, _mockCoerce(f.val));
       case 'neq': return !_mockLooseEq(cell, _mockCoerce(f.val));
@@ -13043,7 +13045,8 @@ function pbiPaint() {
       '<td style="padding-left:' + (14 + 2 * PBI_IND) + 'px;"><span style="display:inline-flex;align-items:center;gap:6px;">' + handle('item', it.id, 'Drag to reorder or move to another subcategory') + caret(open) + '<strong>' + pbEsc(it.name) + '</strong></span></td>' +
       '<td style="white-space:nowrap;">' + pbEsc(it.in_use_date || '—') + '</td>' +
       '<td>' + (cur ? pbEsc(pbItemCostLabel(kind, cur)) + ' <span class="pg-muted">from ' + pbEsc(cur.effective_date) + '</span>' : '<span class="pg-muted">no cost yet</span>') + '</td>' +
-      '<td><span class="badge" style="background:' + (state === 'in use' ? '#DCFCE7;color:#166534' : '#F3F4F6;color:#6B7280') + ';">' + state + '</span></td></tr>';
+      '<td style="white-space:nowrap;"><span class="badge" style="background:' + (state === 'in use' ? '#DCFCE7;color:#166534' : '#F3F4F6;color:#6B7280') + ';">' + state + '</span>' +
+        ' <button class="btn btn-ghost btn-sm pbi-history" style="padding:1px 7px;font-size:11px;" title="Who changed this item and its costs, and when" onclick="event.stopPropagation();pbItemHistory(\'' + kind + '\', ' + it.id + ')">History</button></td></tr>';
     if (open) html += panelOf(it, cur);
     return html;
   };
@@ -13117,7 +13120,7 @@ function pbiHeadHtml(kind) {
     '<tr><th colspan="' + cols + '" style="background:var(--bg);text-align:left;padding:10px 14px;text-transform:none;letter-spacing:0;"><button class="btn btn-primary btn-sm" onclick="pbItemAdd()">+ Add ' + pbEsc(k.one) + '</button> <button class="btn btn-secondary btn-sm" onclick="pbiAddGroup()">+ Add group</button> ' +
       '<button class="btn btn-ghost btn-sm" onclick="pbiCollapseAll(false)">Expand all</button> <button class="btn btn-ghost btn-sm" onclick="pbiCollapseAll(true)">Collapse all</button></th></tr>' +
     '<tr><th colspan="' + cols + '" style="background:#EEF3F8;color:var(--text2);font-weight:400;font-size:12px;line-height:1.5;text-transform:none;letter-spacing:0;padding:8px 14px;border-bottom:1px solid var(--border);">' + hint + '</th></tr>' +
-    '<tr><th>Name</th><th style="width:110px;">In use from</th><th style="width:270px;">Current cost</th><th style="width:100px;">State</th></tr>';
+    '<tr><th>Name</th><th style="width:110px;">In use from</th><th style="width:270px;">Current cost</th><th style="width:170px;">State</th></tr>';
 }
 function pbiDescriptor(kind) {
   const v = appSettings['pb_catalog_hint_' + kind];
@@ -13171,6 +13174,83 @@ function pbItemToggle(id, close) {
   if (close) { pbItemAdmin.open = null; pbItemAdmin.addingCost = false; pbItemAdmin.dirty = false; pbItemAdmin.draft = null; pbiClearCostDraft(); pbiPaint(); return; }
   if (pbiBusy()) return;
   pbItemAdmin.open = pbItemAdmin.open === id ? null : id; pbItemAdmin.addingCost = false; pbiClearCostDraft(); pbiPaint();
+}
+// v7.10.76 (Richard 2026-12-13: "a button next to every item that shows the audit history"): the audit_log
+// rows for ONE catalogue item — its own row (table k.table, row_id = the item) and every cost row ever
+// written for it (table k.costTable, found by the item's id inside the row snapshot, so a cost row deleted
+// since still shows) — read in two flat GETs and listed newest first in a modal. Read-only; nothing here
+// writes. The database trigger (sql/add_audit_log.sql, statement-level since perf_tier1) records who
+// (actor_id, real_actor_id while masquerading), when and what: a snapshot for INSERT / DELETE, the
+// changed columns for UPDATE. An absent audit_log (404 / PGRST205) is said plainly.
+const PBI_HISTORY_LABELS = { name: 'Name', in_use_date: 'In use from', retired_date: 'Retired', subcategory_id: 'Subcategory', display_order: 'Order', group_name: 'Group',
+  active: 'Active', description: 'Description', category: 'Category', code: 'Code', effective_date: 'Effective from', acquisition_cost: 'Acquisition', life_months: 'Life (months)',
+  monthly_cost: 'Running cost /mo', loss_pct_per_year: 'Loss %/yr', cost_basis: 'Basis', recovery: 'Recovery', cost_per_officer: 'Cost per officer', validity_months: 'Refresher every (months)', note: 'Note' };
+const PBI_HISTORY_SKIP = new Set(['id', 'created_at', 'created_by', 'updated_at', 'updated_by', 'accessory_id', 'training_course_id', 'uniform_type_id']);
+async function pbItemHistory(kind, id) {
+  const k = PB_ITEM_KINDS[kind]; if (!k) return;
+  const it = (allData[k.table] || []).find(x => +x.id === +id) || { id, name: k.one + ' #' + id };
+  const title = 'History · ' + pbEsc(it.name);
+  const frame = inner => '<div class="modal-overlay" onmousedown="if(event.target===this)this._md=Date.now()" onclick="if(event.target===this&&Date.now()-this._md<300)closeModal()">' +
+    '<div class="modal" style="width:760px;max-width:96vw;">' +
+      '<div class="modal-header"><div class="modal-title">' + title + '</div><button class="modal-close" onclick="closeModal()">×</button></div>' +
+      '<div class="modal-body" style="padding:12px 22px 16px;max-height:70vh;overflow:auto;" id="pbi-history-body">' + inner + '</div>' +
+      '<div class="modal-footer"><span class="pg-muted" style="flex:1;font-size:11px;">From the audit log — every change to this ' + pbEsc(k.one) + ' and its costs, newest first.</span><button class="btn btn-primary" onclick="closeModal()">Close</button></div>' +
+    '</div></div>';
+  showModal(frame('<div class="pg-muted" style="padding:16px 0;">Loading…</div>'));
+  let rows;
+  try {
+    const q = 'select=*&order=at.desc,id.desc&limit=500';
+    const [own, costs, people] = await Promise.all([
+      apiGet('audit_log', q + '&table_name=eq.' + k.table + '&row_id=eq.' + (+id)),
+      apiGet('audit_log', q + '&table_name=eq.' + k.costTable + '&row_data->>' + k.fk + '=eq.' + (+id)),
+      allData['people'] ? Promise.resolve(null) : apiGetAll('people', 'select=*').catch(() => []),
+    ]);
+    if (people) allData['people'] = people;
+    const seen = new Set();
+    rows = own.concat(costs).filter(r => !seen.has(r.id) && seen.add(r.id)).sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : (+b.id) - (+a.id)));
+  } catch (e) {
+    const gone = /404|PGRST205|does not exist/i.test(String(e && e.message));
+    const body = document.getElementById('pbi-history-body');
+    if (body) body.innerHTML = '<div style="color:var(--red);padding:12px 0;">' + (gone ? 'The audit log is not installed on this database (sql/add_audit_log.sql).' : 'Could not read the audit log: ' + pbEsc(e.message)) + '</div>';
+    return;
+  }
+  const body = document.getElementById('pbi-history-body'); if (!body) return;
+  body.innerHTML = rows.length ? pbiHistoryRowsHtml(kind, rows) : '<div class="pg-muted" style="padding:12px 0;">No history recorded for this ' + pbEsc(k.one) + '. The audit log holds changes made since it was installed.</div>';
+}
+function pbiHistoryValue(kind, col, v) {
+  const k = PB_ITEM_KINDS[kind];
+  if (v === null || v === undefined || v === '') return '<span class="pg-muted">—</span>';
+  if (col === 'subcategory_id') { const s = pbSubcats(k.sub, true).find(x => +x.id === +v); return pbEsc(s ? pbSubcatLabel(s) : '#' + v); }
+  if (col === 'cost_basis') return pbEsc((k.bases && k.bases[v]) || v);
+  if (col === 'recovery') return pbEsc((k.recovery && k.recovery[v]) || v);
+  if (col === 'acquisition_cost' || col === 'monthly_cost' || col === 'cost_per_officer') return pbRand(v);
+  if (col === 'loss_pct_per_year') return pbEsc(v) + '%';
+  if (typeof v === 'boolean') return v ? 'Yes' : 'No';
+  return pbEsc(typeof v === 'object' ? JSON.stringify(v) : String(v));
+}
+function pbiHistoryRowsHtml(kind, rows) {
+  const k = PB_ITEM_KINDS[kind];
+  const opColours = { INSERT: ['#DCFCE7', '#166534'], UPDATE: ['#FEF3C7', '#92400E'], DELETE: ['#FEE2E2', '#991B1B'] };
+  const label = c => PBI_HISTORY_LABELS[c] || c;
+  const fields = d => Object.entries(d || {}).filter(([c, v]) => !PBI_HISTORY_SKIP.has(c) && v !== null && v !== '' && v !== undefined)
+    .map(([c, v]) => '<span style="white-space:nowrap;"><span style="color:var(--text2);">' + pbEsc(label(c)) + '</span> ' + pbiHistoryValue(kind, c, v) + '</span>').join('<span style="color:var(--text3);"> · </span>');
+  return '<table style="width:100%;font-size:12px;border-collapse:collapse;"><thead><tr><th style="width:140px;">When</th><th style="width:150px;">Who</th><th style="width:150px;">What</th><th>Details</th></tr></thead><tbody>' +
+    rows.map(r => {
+      const [bg, fg] = opColours[r.op] || ['#E5E7EB', '#374151'];
+      const when = new Date(r.at).toLocaleString('en-ZA', { dateStyle: 'medium', timeStyle: 'short' });
+      const isCost = r.table_name === k.costTable;
+      const what = isCost ? (r.op === 'INSERT' ? 'Cost added' : r.op === 'DELETE' ? 'Cost removed' : 'Cost changed')
+                          : (r.op === 'INSERT' ? 'Item created' : r.op === 'DELETE' ? 'Item deleted' : 'Item changed');
+      let detail;
+      if (r.op === 'UPDATE' && r.changes) {
+        detail = Object.entries(r.changes).filter(([c]) => !PBI_HISTORY_SKIP.has(c)).map(([c, ch]) =>
+          '<div style="margin:1px 0;"><span style="color:var(--text2);">' + pbEsc(label(c)) + '</span>: ' + pbiHistoryValue(kind, c, ch.o) + ' <span style="color:var(--text3);">→</span> ' + pbiHistoryValue(kind, c, ch.n) + '</div>').join('') || '<span class="pg-muted">(housekeeping only)</span>';
+      } else detail = fields(r.row_data) || '<span class="pg-muted">—</span>';
+      const who = _auditActorName(r.actor_id) + (r.real_actor_id ? '<div style="font-size:10px;color:#92400E;" title="Attributed to the user above, but performed by someone working as them">via ' + _auditActorName(r.real_actor_id) + '</div>' : '');
+      return '<tr style="border-bottom:1px solid var(--border);vertical-align:top;"><td style="white-space:nowrap;color:var(--text2);">' + when + '</td><td>' + who + '</td>' +
+        '<td><span style="display:inline-block;padding:1px 7px;border-radius:8px;background:' + bg + ';color:' + fg + ';font-size:10.5px;font-weight:700;">' + what + '</span></td>' +
+        '<td style="line-height:1.6;">' + detail + '</td></tr>';
+    }).join('') + '</tbody></table>';
 }
 function pbItemAddCostForm(id) { if (id !== pbItemAdmin.addingCost) pbiClearCostDraft(); pbItemAdmin.addingCost = id; if (id) pbItemAdmin.open = id; pbiPaint(); }
 function pbiCollapse(what, ref) {
