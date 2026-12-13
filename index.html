@@ -952,7 +952,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
     <button class="btn btn-primary" id="login-setpw-btn" style="display:none;width:100%;justify-content:center;padding:11px;" onclick="submitNewPassword()">Set Password</button>
     <div style="margin-top:8px;">
               <div class="env-label" style="font-size:13px;font-weight:800;letter-spacing:0.08em;color:var(--navy);"></div>
-              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.76 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
+              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.77 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
             </div>
     <!-- PWA install: hidden automatically when already running as the installed app -->
     <div id="pwa-install-wrap" style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px;">
@@ -992,7 +992,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
       </div>
       <div style="margin-top:8px;display:flex;flex-direction:column;gap:3px;align-items:flex-start;">
         <div class="env-label" style="font-size:10px;font-weight:800;letter-spacing:0.08em;color:rgba(255,255,255,0.7);"></div>
-        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.76 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
+        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.77 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
       </div>
     </div>
   </aside>
@@ -11895,7 +11895,6 @@ const PB_DAY_SHORT = { monday:'Mon', tuesday:'Tue', wednesday:'Wed', thursday:'T
 function pbRound2(x) { const c = (+x || 0) * 100; return Math.round(c + (c < 0 ? -1e-6 : 1e-6)) / 100; }
 function pbPriceBasis() { const b = pbQ && pbQ.price_basis; return b === 'per_shift' || b === 'both' ? b : 'monthly'; }
 function pbPriceBasisReady() { return !!MOCK || !!(pbQ && 'price_basis' in pbQ); }   // false = the column is not on this database yet
-function pbPostMonthly(p, acc) { return pbRound2(pbPostSummaryCost(p) + (acc.byPost[p.id] || 0)); }
 function pbDaysLabel(days) {
   const idx = days.map(d => PB_SHIFT_DAYS.indexOf(d)).filter(i => i >= 0).sort((a, b) => a - b);
   if (!idx.length) return '';
@@ -13494,10 +13493,10 @@ function pbAccSummary() {
   // v7.10.41: monthly / onceOff / byPost are PRICED at the quote's margin (pbSupportPrice); the
   // cost figures ride beside them as costMonthly / costOnceOff.
   const out = { monthly: 0, onceOff: 0, costMonthly: 0, costOnceOff: 0, marginPct: pbSupportMarginPct(), absorbed: 0, byPost: {}, lines: [] };
-  const add = (item, cost, qty, where) => {
+  const add = (item, cost, qty, where, tag) => {
     if (!cost || !qty) return;
     const unit = pbAccMonthlyUnit(cost);
-    const line = { name: item.name, where, qty, unit, basis: cost.cost_basis, recovery: cost.recovery, monthly: 0, onceOff: 0, costMonthly: 0, costOnceOff: 0 };
+    const line = Object.assign({ name: item.name, where, qty, unit, basis: cost.cost_basis, recovery: cost.recovery, monthly: 0, onceOff: 0, costMonthly: 0, costOnceOff: 0 }, tag || {});   // v7.10.77: tag = { kind, itemId, postId } for the quote's price lines
     if (cost.recovery === 'absorbed') { out.absorbed += unit * qty; }
     else if (cost.recovery === 'once_off') { line.costOnceOff = qty * (+cost.acquisition_cost || 0); line.costMonthly = qty * ((+cost.monthly_cost || 0)); }
     else { line.costMonthly = qty * unit; }
@@ -13511,7 +13510,7 @@ function pbAccSummary() {
       const item = items.find(i => +i.id === +id); const cost = pbItemCurrentCost(costs, 'accessory_id', id, asAt);
       if (!item || !cost) return;
       const before = out.monthly;
-      add(item, cost, pbAccQtyForPost(cost.cost_basis, p), p.name);
+      add(item, cost, pbAccQtyForPost(cost.cost_basis, p), p.name, { kind: 'workforce', itemId: +id, postId: p.id });
       out.byPost[p.id] += out.monthly - before;
     });
     // v7.9.65: the post's one picked uniform type, same math as a ticked accessory.
@@ -13520,7 +13519,7 @@ function pbAccSummary() {
       const uCost = pbItemCurrentCost(unifCosts, 'uniform_type_id', p.uniform_id, asAt);
       if (uItem && uCost) {
         const before = out.monthly;
-        add(uItem, uCost, pbAccQtyForPost(uCost.cost_basis, p), p.name);
+        add(uItem, uCost, pbAccQtyForPost(uCost.cost_basis, p), p.name, { kind: 'uniform', itemId: +p.uniform_id, postId: p.id });
         out.byPost[p.id] += out.monthly - before;
       }
     }
@@ -13531,11 +13530,11 @@ function pbAccSummary() {
     const item = items.find(i => +i.id === +id); const cost = pbItemCurrentCost(costs, 'accessory_id', id, asAt);
     if (!item || !cost || cost.cost_basis === 'per_contract') return;
     const delta = pbWfFinal(pbWfRuleTotal(id, cost), adj) - pbWfRuleTotal(id, cost);
-    if (delta) add(item, cost, delta, 'Workforce adjustment');
+    if (delta) add(item, cost, delta, 'Workforce adjustment', { kind: 'workforce', itemId: +id, postId: null });
   });
   pbContractAccMap().forEach((qty, id) => {
     const item = items.find(i => +i.id === +id); const cost = pbItemCurrentCost(costs, 'accessory_id', id, asAt);
-    if (item && cost) add(item, cost, qty, 'Contract');
+    if (item && cost) add(item, cost, qty, 'Contract', { kind: pbItemCategory(item) === 'service' ? 'service' : 'contract', itemId: +id, postId: null });
   });
   return out;
 }
@@ -14594,35 +14593,83 @@ function pgMerge(text, fields, unknown) {
 // (a post, a shift, a margin, a rate card) the live figures show again, the snapshot is reported
 // as out of date, and Issue waits for a recalculation. An issued proposal reads its own frozen
 // content_json and is untouched by any of this.
+// ── The quote's price lines (v7.10.77, Richard 2026-12-13: the Pricing tab and the quote table "more or less like the
+// attached picture", with tick boxes to the right) ───────────────────────────────────────────────────────────────
+// Every charge is its own line under its section: Manpower (a line per post — Description · Grade · Qty = officers ·
+// Unit = price per officer per month · Total), Uniforms, Workforce Support Items, Contract Support Items, Service
+// Support Items, Site Mobility, then the once-off setup. A non-post line may be ABSORBED — ticked on the Pricing tab,
+// kept as quote_quotes.absorbed_lines (sql/add_quote_absorbed_lines.sql): its monthly amount is spread EQUALLY over
+// the officers of the posts it relates to (the posts that pick the uniform or tick the item; every post for a contract,
+// service or vehicle line, or an item quoted on the Workforce tab alone) and added to each of those posts' unit price,
+// and the line itself no longer prints. His example: a post at R 10 a person, 3 people, a R 30 item ticked → R 20 a
+// person. Unit figures print to the cent; a Total is the priced amount, so a unit × its quantity can differ by cents.
+const PB_LINE_SECTIONS = [['uniform', 'Uniforms'], ['workforce', 'Workforce Support Items'], ['contract', 'Contract Support Items'], ['service', 'Service Support Items'], ['mobility', 'Site Mobility']];
+const PB_ABSORB_MISSING_MSG = 'Absorbing a line into the post rates needs sql/add_quote_absorbed_lines.sql on this database.';
+function pbAbsorbReady() { return !!MOCK || !!(pbQ && 'absorbed_lines' in pbQ); }
+function pbAbsorbedSet() { const a = pbQ && pbQ.absorbed_lines; return new Set(Array.isArray(a) ? a.map(String) : []); }
+function pbLineKey(kind, id) { return ({ uniform: 'u', workforce: 'w', contract: 'c', service: 's', mobility: 'm' })[kind] + ':' + id; }
+// The non-post lines, one per uniform type / item / vehicle line, before any absorption.
+function pbQuoteLines(acc, mob) {
+  const by = new Map();
+  const take = (kind, id, name, qty, monthly, onceOff, postId) => {
+    const key = pbLineKey(kind, id);
+    let l = by.get(key);
+    if (!l) { l = { key, kind, itemId: +id, name, qty: 0, monthly: 0, onceOff: 0, posts: new Set() }; by.set(key, l); }
+    l.qty += +qty || 0; l.monthly += +monthly || 0; l.onceOff += +onceOff || 0; if (postId != null) l.posts.add(+postId);
+  };
+  acc.lines.forEach(l => { if (l.kind) take(l.kind, l.itemId, l.name, l.qty, l.monthly, l.onceOff, l.postId); });
+  mob.lines.forEach(l => take('mobility', l.id, l.label, l.qty, l.monthly, 0, null));
+  const out = [];
+  by.forEach(l => {
+    l.monthly = pbRound2(l.monthly); l.onceOff = pbRound2(l.onceOff);
+    if (!l.monthly && !l.onceOff && !l.qty) return;
+    l.unit = l.qty ? pbRound2(l.monthly / l.qty) : l.monthly;
+    out.push(l);
+  });
+  return out;
+}
 function pbLivePricing() {
-  const acc = pbAccSummary(), grades = allData['quote_grades'] || [], L = pbLabourAll();
+  const acc = pbAccSummary(), grades = allData['quote_grades'] || [], L = pbLabourAll(), mob = pbMobilityAll();
+  const lines = pbQuoteLines(acc, mob), ticked = pbAbsorbedSet(), ready = pbAbsorbReady();
+  const allPosts = pbHeadings.reduce((a, h) => a.concat(h.posts), []);
+  const officersOf = {}; allPosts.forEach(p => { officersOf[p.id] = pbOfficersForPost(p); });
+  const share = {};   // post id → rand per officer per month absorbed from the ticked lines
+  lines.forEach(l => {
+    l.absorbed = ready && ticked.has(l.key) && !!l.monthly;
+    if (!l.absorbed) return;
+    const related = l.posts.size ? allPosts.filter(p => l.posts.has(+p.id)) : allPosts;
+    const n = related.reduce((a, p) => a + (officersOf[p.id] || 0), 0);
+    if (!n) { l.absorbed = false; l.cannotAbsorb = 'ticked, but the posts it relates to have no officers, so it is charged as a line'; return; }
+    l.perOfficer = l.monthly / n; l.over = related.map(p => p.id);
+    related.forEach(p => { share[p.id] = (share[p.id] || 0) + l.perOfficer; });
+  });
   const groups = []; let monthly = 0;
   pbHeadings.forEach(h => {
     if (!h.posts.length) return;
     const posts = h.posts.map(p => {
-      const m = pbPostMonthly(p, acc), c = L.byPost[p.id];
-      return { name: p.name, officers: pbOfficersForPost(p), monthly: m, postId: p.id, grade: (grades.find(g => +g.id === +p.grade_id) || {}).code || '',
+      const c = L.byPost[p.id], officers = officersOf[p.id], abs = share[p.id] || 0, unit = (c.ok ? c.price : 0) + abs, m = pbRound2(unit * officers);
+      return { name: p.name, officers, qty: officers, unit: pbRound2(unit), monthly: m, postId: p.id, grade: (grades.find(g => +g.id === +p.grade_id) || {}).code || '',
         needed: pbOfficersNeeded(p), general: pbGeneralOfficersNeeded(p), shiftRows: pbShiftAllocate(m, pbPostShiftRows(p)), phOnly: pbPhOnlyShifts(p),
-        pricePerOfficer: c.ok ? pbRound2(c.price) : 0, costPerOfficer: c.ok ? pbRound2(c.cost) : 0, marginPct: c.marginPct, support: pbRound2(acc.byPost[p.id] || 0), priced: c.ok };
+        pricePerOfficer: c.ok ? pbRound2(c.price) : 0, costPerOfficer: c.ok ? pbRound2(c.cost) : 0, marginPct: c.marginPct, absorbedPerOfficer: pbRound2(abs), support: pbRound2(abs * officers), priced: c.ok };
     });
     const sub = pbRound2(posts.reduce((a, p) => a + p.monthly, 0)); monthly += sub;
     groups.push({ name: h.isUngrouped ? 'General' : h.name, posts, sub });
   });
-  const wfAdjMonthly = pbRound2(acc.lines.filter(l => l.where === 'Workforce adjustment').reduce((a, l) => a + l.monthly, 0));
-  if (wfAdjMonthly) { groups.push({ name: 'Workforce support items', other: true, posts: [{ name: 'Adjustment to the per-post provision', officers: '', monthly: wfAdjMonthly }], sub: wfAdjMonthly }); monthly += wfAdjMonthly; }
-  const contractMonthly = pbRound2(acc.lines.filter(l => l.where === 'Contract').reduce((a, l) => a + l.monthly, 0));
-  if (contractMonthly) { groups.push({ name: 'Contract equipment', other: true, posts: [{ name: 'Site equipment (amortised)', officers: '', monthly: contractMonthly }], sub: contractMonthly }); monthly += contractMonthly; }
-  // v7.10.30: vehicles ride as their own group, one line per vehicle type (quantity in the name).
-  const mob = pbMobilityAll();
-  if (mob.lines.length) { groups.push({ name: 'Site mobility', other: true, posts: mob.lines.map(l => ({ name: l.label, officers: '', monthly: l.monthly })), sub: mob.monthly }); monthly += mob.monthly; }
+  PB_LINE_SECTIONS.forEach(([kind, name]) => {
+    const ls = lines.filter(l => l.kind === kind);
+    if (!ls.length) return;
+    const posts = ls.map(l => ({ name: l.name, key: l.key, kind, qty: l.qty, unit: l.unit, officers: '', monthly: l.absorbed ? 0 : l.monthly, amount: l.monthly, onceOff: l.onceOff,
+      absorbed: !!l.absorbed, cannotAbsorb: l.cannotAbsorb || '', over: l.over || null, perOfficer: l.absorbed ? pbRound2(l.perOfficer) : 0 }));
+    const sub = pbRound2(posts.reduce((a, p) => a + p.monthly, 0)); monthly += sub;
+    groups.push({ name, other: true, kind, posts, sub });
+  });
   monthly = pbRound2(monthly);
   const asAt = pbQuoteAsAt();
-  // What a snapshot must match to still be current: the figures as printed, nothing more — the post
-  // lines, and the shift rows a per-shift proposal prints from the snapshot (a staffing change that
-  // leaves the price alone still changes the printed schedule).
-  const fingerprint = PB_LABOUR_ENGINE + '|' + asAt + '|' + JSON.stringify(groups.map(g => [g.name, !!g.other, g.posts.map(p => [p.name, p.officers, p.monthly,
+  // What a snapshot must match to still be current: the figures as printed, nothing more — every line as it prints
+  // (an absorbed one by its tick), and the shift rows a per-shift proposal prints from the snapshot.
+  const fingerprint = PB_LABOUR_ENGINE + '|' + asAt + '|' + JSON.stringify(groups.map(g => [g.name, !!g.other, g.posts.map(p => [p.name, p.qty, p.unit, p.monthly, !!p.absorbed,
     (p.shiftRows || []).map(r => [r.label, r.start, r.end, r.officers, r.days.join(','), r.ph, r.phText]), p.phOnly || []])])) + '|' + pbRound2(acc.onceOff);
-  return { groups, monthly, setupOnceOff: acc.onceOff, errors: L.errors.concat(mob.errors), labour: L.byPost, mobility: mob, fingerprint, asAt };
+  return { groups, monthly, setupOnceOff: acc.onceOff, errors: L.errors.concat(mob.errors), labour: L.byPost, mobility: mob, fingerprint, asAt, absorbReady: ready };
 }
 function pbSnapshotFresh(live) {
   const s = pgState.snapshot;
@@ -14643,8 +14690,9 @@ async function pbCalcTake() {
       engine: PB_LABOUR_ENGINE, taken_at: new Date().toISOString(), fingerprint: live.fingerprint,
       inputs: { contract_start_date: pbQ.contract_start_date, margin_pct: pbQ.margin_pct, shifts_per_day: pbQ.shifts_per_day, price_basis: pbPriceBasis() },
       pricing: {
-        groups: live.groups.map(g => ({ name: g.name, other: !!g.other, posts: g.posts.map(p => ({ name: p.name, officers: p.officers, monthly: p.monthly, grade: p.grade || '', post_id: p.postId || null,
-          needed: p.needed, general: p.general, ph_only: p.phOnly, shift_rows: p.shiftRows || null, price_per_officer: p.pricePerOfficer, cost_per_officer: p.costPerOfficer, margin_pct: p.marginPct, support: p.support })) })),
+        groups: live.groups.map(g => ({ name: g.name, other: !!g.other, kind: g.kind || null, posts: g.posts.map(p => ({ name: p.name, officers: p.officers, qty: p.qty, unit: p.unit, monthly: p.monthly, grade: p.grade || '', post_id: p.postId || null,
+          needed: p.needed, general: p.general, ph_only: p.phOnly, shift_rows: p.shiftRows || null, price_per_officer: p.pricePerOfficer, cost_per_officer: p.costPerOfficer, margin_pct: p.marginPct, support: p.support,
+          key: p.key || null, absorbed: !!p.absorbed, amount: p.amount, once_off: p.onceOff, absorbed_per_officer: p.absorbedPerOfficer || 0, per_officer: p.perOfficer || 0, over: p.over || null })) })),   // v7.10.77: the lines as printed
         monthly: live.monthly, setup_once_off: pbRound2(live.setupOnceOff),
       },
       mobility: live.mobility.lines.map(l => ({ quote_vehicle_id: l.id, label: l.label, quantity: l.qty, monthly_km: l.km, wet: l.wet, no_fuel: l.noFuel, markup_pct: l.markup, owned: l.owned, owned_cost: l.ownedCost ? { effective_date: l.ownedCost.effective_date, acquisition_cost: +l.ownedCost.acquisition_cost || 0, life_months: +l.ownedCost.life_months || 0, monthly_cost: +l.ownedCost.monthly_cost || 0, monthly: l.ownedMonthly } : null, rate: l.rate ? { monthly_rate: l.rateExVat, inclusive_km: l.rate.inclusive_km, contract_months: l.rate.contract_months, excess_km_rate: l.rate.excess_km_rate } : null,
@@ -14681,18 +14729,18 @@ function pbLabourTableHtml(pr) {
   const areas = allData['quote_areas'] || [];
   let rows = '';
   pr.groups.filter(g => !g.other).forEach(g => {
-    rows += '<tr><td colspan="8" style="font-weight:700;background:var(--bg2);">' + pbEsc(g.name) + '</td></tr>';
+    rows += '<tr><td colspan="9" style="font-weight:700;background:var(--bg2);">' + pbEsc(g.name) + '</td></tr>';
     g.posts.forEach(p => {
       const live = pr.labour && pr.labour[p.postId];
       const areaName = live && live.area ? live.area.description : '';
       rows += '<tr' + (p.priced === false ? ' style="color:#FA0A11;"' : '') + '><td>' + pbEsc(p.name || 'An unnamed post') + (p.priced === false ? ' <span title="' + pbEsc((live ? live.errors : []).join(' ')) + '">⚠ not priced</span>' : '') + '</td>' +
         '<td>' + pbEsc(p.grade || '—') + '</td><td>' + pbEsc(areaName || '—') + '</td><td class="num">' + pbEsc(p.officers) + '</td>' +
         '<td class="num">' + pgMoney(p.costPerOfficer) + '</td><td class="num">' + pbEsc(p.marginPct != null ? p.marginPct + '%' : '') + '</td><td class="num">' + pgMoney(p.pricePerOfficer) + '</td>' +
-        '<td class="num">' + pgMoney(p.support) + '</td></tr>';
+        '<td class="num">' + pgMoney(p.absorbedPerOfficer || 0) + '</td><td class="num">' + pgMoney(p.unit != null ? p.unit : p.pricePerOfficer) + '</td></tr>';
     });
   });
-  return '<h3>Labour per post</h3><table class="pg-table"><thead><tr><th>Post</th><th>Grade</th><th>Area</th><th class="num">Officers</th><th class="num">Cost / officer</th><th class="num">Margin</th><th class="num">Price / officer</th><th class="num">Support + uniform (at cost)</th></tr></thead><tbody>' + rows + '</tbody></table>' +
-    '<p class="pg-muted">Monthly price of a post = price per officer × officers + its support items and uniform, each priced at the quote\'s margin (v7.10.41). Each post\'s Costing section shows the build-up line by line.</p>';
+  return '<h3>Labour per post</h3><table class="pg-table"><thead><tr><th>Post</th><th>Grade</th><th>Area</th><th class="num">Officers</th><th class="num">Cost / officer</th><th class="num">Margin</th><th class="num">Price / officer</th><th class="num">Absorbed / officer</th><th class="num">Unit as quoted</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+    '<p class="pg-muted">Unit as quoted = the labour price per officer + the share of every ticked line absorbed into this post (spread equally over the officers of the posts the line relates to). Each post\'s Costing section shows the labour build-up line by line.</p>';
 }
 function pgPricing() {
   const vatPct = +(appSettings['proposal_vat_pct'] || 15);
@@ -14705,11 +14753,13 @@ function pgPricing() {
   if (fresh && snap && Array.isArray(snap.groups)) {
     snap.groups.forEach(g => {
       // A calculation carries its own per-shift rows (shift_rows, each with rate and monthly); none is recomputed here.
-      const posts = (g.posts || []).map(p => ({ name: p.name, officers: +p.officers || 0, monthly: +p.monthly || 0, grade: p.grade || '', postId: p.post_id || null,
+      const posts = (g.posts || []).map(p => ({ name: p.name, officers: g.other ? '' : (+p.officers || 0), monthly: +p.monthly || 0, grade: p.grade || '', postId: p.post_id || null,
+        qty: p.qty != null ? +p.qty : (+p.officers || 0), unit: p.unit != null ? +p.unit : (+p.officers ? pbRound2((+p.monthly || 0) / +p.officers) : +p.monthly || 0),
+        key: p.key || null, absorbed: !!p.absorbed, amount: p.amount != null ? +p.amount : (+p.monthly || 0), onceOff: +p.once_off || 0, perOfficer: +p.per_officer || 0, over: p.over || null, absorbedPerOfficer: +p.absorbed_per_officer || 0,
         needed: p.needed, general: p.general, phOnly: p.ph_only, pricePerOfficer: +p.price_per_officer || 0, costPerOfficer: +p.cost_per_officer || 0, marginPct: p.margin_pct, support: +p.support || 0, priced: true,
         shiftRows: Array.isArray(p.shift_rows) && p.shift_rows.every(r => r && r.rate != null && r.monthly != null) ? p.shift_rows : null }));
       const sub = pbRound2(posts.reduce((a, p) => a + p.monthly, 0)); monthly += sub;
-      groups.push({ name: g.name, posts, sub, other: !!g.other });
+      groups.push({ name: g.name, posts, sub, other: !!g.other, kind: g.kind || null });
     });
     monthly = pbRound2(monthly);
     setupOnceOff = +snap.setup_once_off || 0;
@@ -14838,8 +14888,10 @@ function pbShiftRatesHtml(pr, opts) {
     '<table class="pb-sr"><thead><tr><th>Post</th><th>Grade</th><th>Shift</th><th>Days</th><th class="num">Officers per shift</th><th class="num">Shifts per month</th>' +
     '<th class="num">Rate per officer per shift (excl. VAT)</th><th class="num">Monthly (excl. VAT)</th>' + (opts.editor ? '<th class="num">Officers priced</th>' : '') + '</tr></thead>';
   pr.groups.forEach(g => {
+    if (!g.posts.some(p => !p.absorbed)) return;   // v7.10.77: a section whose every line is absorbed into the post rates prints nothing
     let band = '<tr class="band"><td colspan="' + cols + '">' + pbEsc(g.name) + '</td></tr>';   // rides in the group's first post body, so a page never ends on it
     g.posts.forEach(p => {
+      if (p.absorbed) return;
       const rows = !g.other && Array.isArray(p.shiftRows) ? p.shiftRows : [];
       const priced = !opts.editor ? '' : '<td class="num">' + (g.other ? '' : pbEsc(p.officers) + (p.needed != null ? ' <span class="mu">(needs ' + (+p.needed).toFixed(2) + ')</span>' : '')) + '</td>';
       html += '<tbody>' + band; band = '';
@@ -14906,12 +14958,15 @@ function renderPricingTab() {
   return '<div class="pb-qheader" style="display:block;overflow-x:auto;">' +
     '<div style="display:flex;gap:18px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px;">' +
       '<div style="min-width:240px;">' + pbPriceBasisField('The proposal shows prices') + '</div>' +
-      '<div style="flex:1;min-width:260px;color:var(--text3);font-size:12px;">Each post\'s monthly price, and the same price spread over its shifts by hours. Both views are always shown here; the proposal prints the one chosen.' +
-        (pbPriceBasisReady() ? '' : ' <strong>The choice needs sql/add_quote_price_basis.sql on this database; until then the proposal prints monthly prices.</strong>') + '</div>' +
+      '<div style="flex:1;min-width:260px;color:var(--text3);font-size:12px;">Every charge on its own line, as the quote prints it. <strong>Tick a line to absorb it into the post rates</strong>: its monthly amount is spread equally over the officers of the posts it relates to and added to their unit price, and the line no longer prints.' +
+        (pbPriceBasisReady() ? '' : ' <strong>The basis choice needs sql/add_quote_price_basis.sql on this database; until then the proposal prints monthly prices.</strong>') +
+        (pr.absorbReady === false ? ' <strong>' + pbEsc(PB_ABSORB_MISSING_MSG) + '</strong>' : '') + '</div>' +
     '</div>' +
     pbCalcStatusHtml(pr) +   /* v7.10.28 */
     '<style>' + PG_DOC_CSS + '</style><div class="pg-doc" style="max-width:none;padding:0;margin:0;">' +
-      pgPricingBannerHtml(pr) + pbLabourTableHtml(pr) + pbMobilityTableHtml(pr) + pgPricingMonthlyHtml(pr) + '<h3>Rates per shift</h3>' +
+      pgPricingBannerHtml(pr) + pgQuoteTableHtml(pr, { ticks: true }) +
+      '<p class="pg-muted">A line\'s Unit is its amount divided by its quantity, to the cent; a post\'s Unit is the labour price per officer plus the share of every line absorbed into it. Totals are the priced amounts, so a unit × its quantity can differ by a cent or two.</p>' +
+      '<h3>Rates per shift</h3>' +
       (pr.perShift ? pbShiftRatesHtml(pr, { full: false, editor: true }) : '<p class="pg-unknown">Per-shift rates are not available from this calculation.</p>') +
     '</div>' +
     (pr.perShift ? '<div style="margin-top:10px;padding:8px 10px;border-radius:4px;font-size:12px;border:1px solid ' + (rec.ok ? '#9bd3ae' : '#FA0A11') + ';background:' + (rec.ok ? '#eef9f1' : '#fff0f0') + ';">' +
@@ -14919,6 +14974,7 @@ function renderPricingTab() {
       (rec.ok ? ' — agrees with the monthly total.' : ' — <strong style="color:#FA0A11;">does not agree with the monthly total ' + pgMoney(pr.monthly) + '.</strong>') +
       '<br>Multiplying the figures as printed (rate × shifts per month, row by row, ' + rec.shifts.toFixed(2) + ' shifts) gives ' + pgMoney(rec.printed) + ' for the shift rows: a rounding difference of ' + pgMoney(rec.roundingDiff) + '. The note under the table tells the client the monthly amount is the price.</div>' : '') +
     (warn.length ? '<div style="margin-top:8px;padding:8px 10px;border-radius:4px;font-size:12px;border:1px solid #E0B252;background:#FFF8E6;">' + warn.map(w => '<div>⚠ ' + w + '</div>').join('') + '</div>' : '') +
+    '<style>' + PG_DOC_CSS + '</style><div class="pg-doc" style="max-width:none;padding:0;margin:14px 0 0;"><h3 style="margin-top:0;">Build-up</h3>' + pbLabourTableHtml(pr) + pbMobilityTableHtml(pr) + '</div>' +
   '</div>';
 }
 // Performance incentives (Richard, 2026-09-13): the proposal names them per post and carries
@@ -14975,22 +15031,70 @@ function pgRenderPricing(pr) {
   if (basis === 'per_shift') return html + pbShiftRatesHtml(pr, { full: true });
   return html + pgPricingMonthlyHtml(pr) + '<h3>Rates per shift</h3>' + pbShiftRatesHtml(pr, { full: false });
 }
-function pgPricingMonthlyHtml(pr) {
-  let html = '';
-  html += '<table class="pg-table"><thead><tr><th>Post</th><th class="num">Officers</th><th class="num">Monthly (excl. VAT)</th></tr></thead><tbody>';
-  pr.groups.forEach(g => {
-    html += '<tr class="pg-group"><td colspan="3">' + pbEsc(g.name) + '</td></tr>';
-    g.posts.forEach(p => { html += '<tr><td>' + pbEsc(p.name) + '</td><td class="num">' + p.officers + '</td><td class="num">' + pgMoney(p.monthly) + '</td></tr>'; });
-    if (pr.groups.length > 1) html += '<tr class="pg-sub"><td colspan="2">Sub-total — ' + pbEsc(g.name) + '</td><td class="num">' + pgMoney(g.sub) + '</td></tr>';
+// The quote table (v7.10.77): Description · Grade · Qty · Unit · Total; a red band per section, a grey band per heading
+// under Manpower, a navy Sub-Total and Total with the VAT line between, as Richard's picture of 2026-12-13. opts.ticks
+// draws a tick box to the right of every non-post line (the Pricing tab); the preview, print and Word print the result.
+function pgQuoteTableHtml(pr, opts) {
+  opts = opts || {};
+  const ticks = !!opts.ticks, cols = 5, money = n => pgMoney(pbRound2(+n || 0));
+  const ready = pr.absorbReady !== false && pbAbsorbReady();
+  let html = '<style>.pb-qt{border-collapse:collapse;width:100%;font-family:Arial,Helvetica,sans-serif;font-size:10pt;margin:4px 0 10px;}' +
+    '.pb-qt td,.pb-qt th{border:1px solid #003057;padding:3px 6px;vertical-align:middle;line-height:1.25;font-size:inherit;}' +
+    '.pb-qt th{background:#003057;color:#fff;font-weight:700;text-align:center;text-transform:none;letter-spacing:0;} .pb-qt th:first-child{text-align:left;} .pb-qt th.g,.pb-qt td.c{width:70px;}' +
+    '.pb-qt td.c{text-align:center;} .pb-qt td.r{text-align:right;white-space:nowrap;} .pb-qt td.sec{background:#FA0A11;color:#fff;font-weight:700;}' +
+    '.pb-qt td.hd{background:#D9D9D9;font-weight:700;} .pb-qt td.sum{background:#003057;color:#fff;font-weight:700;text-align:right;} .pb-qt td.vat{background:#D9D9D9;font-weight:700;text-align:right;}' +
+    '.pb-qt td.tk{border:0;background:transparent;width:30px;padding:0 0 0 10px;text-align:center;} .pb-qt td.tk input{width:16px;height:16px;margin:0;cursor:pointer;}' +
+    '.pb-qt td.ab{color:#666;font-style:italic;} .pb-qt td.ab s{color:#999;} .pb-qt tr.abs td{background:#F5F5F5;}' +
+    '.pb-qt td.once{color:#003057;}</style>';
+  const tk = (p, abs) => !ticks ? '' : '<td class="tk">' + (p.key ? '<input type="checkbox" title="' + (ready ? (abs ? 'Ticked: this line is absorbed into the post rates — untick to charge it as a line again' : 'Tick to absorb this line into the post rates, spread equally over the officers of the posts it relates to') : pbEsc(PB_ABSORB_MISSING_MSG)) + '"' +
+    (abs ? ' checked' : '') + (ready ? '' : ' disabled') + ' data-key="' + pbEsc(p.key) + '" onchange="pbAbsorbToggle(this.dataset.key, this.checked, this)"></td>' : '<td class="tk"></td>');
+  const blankTk = ticks ? '<td class="tk"></td>' : '';
+  html += '<table class="pb-qt"><thead><tr><th>Description</th><th>Grade</th><th>Qty</th><th>Unit</th><th>Total</th>' + (ticks ? '<th class="tk" style="border:0;background:transparent;"></th>' : '') + '</tr></thead><tbody>';
+  const sec = name => '<tr><td class="sec" colspan="' + cols + '">' + pbEsc(name) + '</td>' + blankTk + '</tr>';
+  const postGroups = pr.groups.filter(g => !g.other && g.posts.length);
+  if (postGroups.length) {
+    html += sec('Manpower');
+    postGroups.forEach(g => {
+      if (postGroups.length > 1 || g.name !== 'General') html += '<tr><td class="hd" colspan="' + cols + '">' + pbEsc(g.name) + '</td>' + blankTk + '</tr>';
+      g.posts.forEach(p => {
+        html += '<tr' + (p.priced === false ? ' style="color:#FA0A11;"' : '') + '><td>' + pbEsc(p.name || 'An unnamed post') + (p.priced === false ? ' <span title="not priced yet">⚠</span>' : '') + '</td><td class="c">' + pbEsc(p.grade || '') + '</td><td class="c">' + pbEsc(p.qty != null ? p.qty : p.officers) + '</td>' +
+          '<td class="r">' + money(p.unit) + '</td><td class="r">' + money(p.monthly) + '</td>' + blankTk + '</tr>';
+      });
+    });
+  }
+  pr.groups.filter(g => g.other && g.posts.length).forEach(g => {
+    const shown = ticks ? g.posts : g.posts.filter(p => !p.absorbed);
+    if (!shown.length) return;
+    html += sec(g.name);
+    shown.forEach(p => {
+      const abs = !!p.absorbed;
+      html += '<tr' + (abs ? ' class="abs"' : '') + '><td' + (abs ? ' class="ab"' : '') + '>' + pbEsc(p.name) + (abs ? ' — absorbed into the post rates: <s>' + money(p.amount) + '</s> spread over ' + (p.over ? p.over.length : 0) + ' post' + (p.over && p.over.length === 1 ? '' : 's') + (p.perOfficer ? ', ' + money(p.perOfficer) + ' per officer' : '') : '') +
+        (p.cannotAbsorb ? ' <span style="color:#7A5B10;font-style:italic;">(' + pbEsc(p.cannotAbsorb) + ')</span>' : '') + '</td><td class="c"></td><td class="c">' + (abs ? '' : pbEsc(p.qty)) + '</td>' +
+        '<td class="r">' + (abs ? '' : money(p.unit)) + '</td><td class="r">' + (abs ? '' : money(p.monthly)) + '</td>' + tk(p, abs) + '</tr>';
+      if (p.onceOff && !abs) html += '<tr><td class="once" colspan="' + (cols - 1) + '">' + pbEsc(p.name) + ' — once-off at the start (in the setup line below, not in the monthly total)</td><td class="r once">' + money(p.onceOff) + '</td>' + blankTk + '</tr>';
+    });
   });
-  html += '</tbody><tfoot>' +
-    '<tr><td colspan="2">Monthly total (excl. VAT)</td><td class="num">' + pgMoney(pr.monthly) + '</td></tr>' +
-    '<tr><td colspan="2">VAT @ ' + pr.vatPct + '%</td><td class="num">' + pgMoney(pr.vat) + '</td></tr>' +
-    '<tr class="pg-total"><td colspan="2">Monthly total (incl. VAT)</td><td class="num">' + pgMoney(pr.inclVat) + '</td></tr>' +
-    '<tr><td colspan="2">Contract value over ' + pr.months + ' months (excl. VAT)</td><td class="num">' + pgMoney(pr.contract) + '</td></tr>' +
-    (pr.setupOnceOff ? '<tr><td colspan="2">Setup and equipment, once-off (excl. VAT)</td><td class="num">' + pgMoney(pr.setupOnceOff) + '</td></tr>' : '') +
-    '</tfoot></table>';
+  if (pr.setupOnceOff) html += sec('Startup Costs') + '<tr><td colspan="' + (cols - 1) + '">Setup and equipment, once-off at the start of the contract (invoiced once; not in the monthly total)</td><td class="r">' + money(pr.setupOnceOff) + '</td>' + blankTk + '</tr>';
+  html += '<tr><td class="sum" colspan="' + (cols - 1) + '">Sub-Total</td><td class="sum">' + money(pr.monthly) + '</td>' + blankTk + '</tr>' +
+    '<tr><td class="vat" colspan="' + (cols - 1) + '">Vat @ ' + pbEsc(pr.vatPct) + '%</td><td class="vat">' + money(pr.vat) + '</td>' + blankTk + '</tr>' +
+    '<tr><td class="sum" colspan="' + (cols - 1) + '">Total</td><td class="sum">' + money(pr.inclVat) + '</td>' + blankTk + '</tr>' +
+    '<tr><td class="r" colspan="' + (cols - 1) + '" style="font-weight:700;">Contract value over ' + pbEsc(pr.months) + ' months (excl. VAT)</td><td class="r" style="font-weight:700;">' + money(pr.contract) + '</td>' + blankTk + '</tr>' +
+    '</tbody></table>';
   return html;
+}
+function pgPricingMonthlyHtml(pr) { return pgQuoteTableHtml(pr); }
+// A tick on the Pricing tab (v7.10.77): the line's key goes onto quote_quotes.absorbed_lines and the quote is redrawn, so the
+// post rates, the snapshot's fingerprint, the preview and the Word table all follow. A refused save puts the tick back.
+async function pbAbsorbToggle(key, on, el) {
+  const q = pbQ;
+  if (!q || !key) return;
+  if (!pbAbsorbReady()) { showStatus(PB_ABSORB_MISSING_MSG, 'error'); if (el) el.checked = !on; return; }
+  const set = pbAbsorbedSet(); if (on) set.add(key); else set.delete(key);
+  const list = [...set];
+  if (el) el.disabled = true;
+  try { await apiPatch('quote_quotes', q.id, { absorbed_lines: list }); q.absorbed_lines = list; }
+  catch (e) { showStatus('Could not save the tick: ' + e.message, 'error'); if (el) { el.checked = !on; el.disabled = false; } return; }
+  if (pbQ && +pbQ.id === +q.id) { showStatus(on ? 'Absorbed into the post rates' : 'Charged as its own line again', 'success'); renderQuoteEditor(); }
 }
 function pgRenderAcceptance(f) {
   const block = (who, name, title) => '<div class="pg-sign"><div class="pg-sign-who">' + who + '</div><div class="pg-sign-line"></div>' +
@@ -15753,7 +15857,7 @@ const PG_ONLY_WHEN = {
 };
 const PG_DOCX_LISTS = {
   posts:  { fields: ['post.group', 'post.name', 'post.grade', 'post.description', 'post.uniform', 'post.shift_pattern', 'post.officers_per_shift', 'post.officers', 'post.monthly'] },
-  lines:  { fields: ['line.group', 'line.name', 'line.officers', 'line.monthly'] },
+  lines:  { fields: ['line.group', 'line.name', 'line.officers', 'line.qty', 'line.unit', 'line.monthly'] },
   shifts: { fields: ['shift.post', 'shift.grade', 'shift.label', 'shift.hours', 'shift.days', 'shift.public_holidays', 'shift.officers', 'shift.per_month', 'shift.rate', 'shift.monthly'] },
 };
 const PG_DOCX_TABLES = ['pricing', 'posts', 'shift_rates', 'shift_schedule'];
@@ -16308,19 +16412,17 @@ function pgDocxQuoteTable(pr, mode, small) {
   if (perShift) {
     rows.push([trHead(ROW_H), [red('Post Description', 0, { span: 3, jc: 'left' }), red('Nº', 3), red('Start', 4), red('End', 5), red('Days', 6), red('Shifts', 7), red('Rate', 8), red('Monthly', 9)], 'red']);
     rows.push([trHead(NAVY_H), [navy('', 0), navy('Grade', 1), navy('', 2), navy('officers', 3), navy('', 4), navy('', 5), navy('staffed', 6), navy('per month', 7), navy('per officer per shift', 8), navy('excl. VAT', 9)], 'navy']);
-  } else {
-    rows.push([trHead(ROW_H), [red('Post Description', 0, { span: 2, jc: 'left' }), red('Officers', 2), red('Monthly', 3)], 'red']);
-    rows.push([trHead(NAVY_H), [navy('', 0), navy('Grade', 1), navy('required', 2), navy('excl. VAT', 3)], 'navy']);
-  }
+  } else return pgDocxQuoteTableMonthly(pr, small);   // v7.10.77: the picture's layout
   const band = name => rows.push([trRow, [[name, { span: ncols, fill: BAND, bold: true, jc: 'left', sz: SZ.band, b: { top: NONE, bottom: NONE } }]], 'band']);
   const amount = (label, value, o) => {   // a sub-total or total line: the label over every column but the last, the figure right-aligned
     o = o || {};
     rows.push([trRow, [[label, Object.assign({ span: ncols - 1, jc: 'left', w: w.slice(0, -1).reduce((a, x) => a + x, 0) }, o)], [money(value), Object.assign({ jc: 'right', w: w[ncols - 1] }, o)]], o.tag || 'sum']);
   };
   pr.groups.forEach(g => {
-    if (!g.posts.length) return;
+    if (!g.posts.some(p => !p.absorbed)) return;   // v7.10.77: a line absorbed into the post rates does not print
     band(g.name);
     g.posts.forEach(p => {
+      if (p.absorbed) return;
       if (!perShift || g.other) {
         // one line: the post, its grade, the officers it is priced for, its monthly price (a non-post line carries no grade and no officers)
         const first = [[p.name, { fill: GREY, jc: 'left', w: w[0] }], [g.other ? '' : (p.grade || ''), { fill: GREY, w: w[1] }]];
@@ -16344,7 +16446,7 @@ function pgDocxQuoteTable(pr, mode, small) {
           [pbDaysLabel(r.days || []), { w: w[6] }], [(+r.perMonth || 0).toFixed(2), { w: w[7] }], [money(r.rate), { jc: 'right', w: w[8] }], [money(r.monthly), { jc: 'right', w: w[9] }]], 'post']);
       });
     });
-    if (pr.groups.filter(x => x.posts.length).length > 1) amount('Sub-total — ' + g.name, g.sub, { fill: GREY, bold: true });
+    if (pr.groups.filter(x => x.posts.some(p => !p.absorbed)).length > 1) amount('Sub-total — ' + g.name, g.sub, { fill: GREY, bold: true });
   });
   amount('Monthly total (excl. VAT)', pr.monthly, { bold: true });
   amount('VAT @ ' + pr.vatPct + '%', pr.vat, {});
@@ -16368,6 +16470,57 @@ function pgDocxQuoteTable(pr, mode, small) {
   });
   return t + '</w:tbl>';
 }
+// The monthly quote table in Word (v7.10.77), as Richard's picture: a navy header (Description · Grade · Qty · Unit · Total),
+// a red band per section, a grey band per heading under Manpower, white lines, navy Sub-Total and Total with the VAT line
+// between; every line Xone blue. Absorbed lines are left out — their amounts sit in the post units.
+function pgDocxQuoteTableMonthly(pr, small) {
+  const RED = 'FA0A11', NAVY = '003057', HEAD = 'D9D9D9';
+  const LINE = { color: NAVY, sz: 4 }, OUTER = { color: NAVY, sz: 8 }, NONE = { nil: true };
+  const bdr = (side, b) => b.nil ? '<w:' + side + ' w:val="nil"/>' : '<w:' + side + ' w:val="single" w:sz="' + b.sz + '" w:space="0" w:color="' + b.color + '"/>';
+  const sz = small ? 16 : 20;   // 8pt / 10pt
+  const w = [4776, 700, 700, 1400, 1600];   // 9 176 twips, the schedule's width (the Total column wide enough for a contract value in the tens of millions)
+  const money = n => pgMoney(pbRound2(+n || 0));
+  const cell = (text, o) => {
+    o = o || {};
+    const b = o.b || {};
+    const borders = '<w:tcBorders>' + ['top', 'left', 'bottom', 'right'].map(x => bdr(x, b[x] || LINE)).join('') + '</w:tcBorders>';
+    const shd = o.fill ? '<w:shd w:val="clear" w:color="auto" w:fill="' + o.fill + '"/>' : '';
+    const tcPr = '<w:tcPr>' + (o.w ? '<w:tcW w:w="' + o.w + '" w:type="dxa"/>' : '') + (o.span > 1 ? '<w:gridSpan w:val="' + o.span + '"/>' : '') + borders + shd + '<w:vAlign w:val="center"/></w:tcPr>';
+    const rPr = '<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/>' + (o.bold ? '<w:b/>' : '') + (o.color ? '<w:color w:val="' + o.color + '"/>' : '') + '<w:sz w:val="' + sz + '"/><w:szCs w:val="' + sz + '"/></w:rPr>';
+    const pPr = '<w:pPr><w:spacing w:before="20" w:after="20"/><w:jc w:val="' + (o.jc || 'left') + '"/></w:pPr>';
+    const t = String(text == null ? '' : text);
+    return '<w:tc>' + tcPr + '<w:p>' + pPr + (t ? '<w:r>' + rPr + '<w:t xml:space="preserve">' + _xmlEsc(t) + '</w:t></w:r>' : '<w:r>' + rPr + '</w:r>') + '</w:p></w:tc>';
+  };
+  const ROW_H = small ? 256 : 300;
+  const tr = (cells, head) => '<w:tr><w:trPr><w:cantSplit/>' + (head ? '<w:tblHeader/>' : '') + '<w:trHeight w:val="' + ROW_H + '" w:hRule="atLeast"/></w:trPr>' + cells.join('') + '</w:tr>';
+  const wAll = w.reduce((a, x) => a + x, 0), wLab = wAll - w[4];
+  const band = (name, fill, color) => tr([cell(name, { span: 5, w: wAll, fill, color, bold: true })]);
+  const line = (name, grade, qty, unit, total, o) => { o = o || {};
+    return tr([cell(name, { w: w[0], color: o.color }), cell(grade, { w: w[1], jc: 'center', color: o.color }), cell(qty, { w: w[2], jc: 'center', color: o.color }), cell(unit, { w: w[3], jc: 'right', color: o.color }), cell(total, { w: w[4], jc: 'right', color: o.color })]); };
+  const amount = (label, value, fill, color, bold) => tr([cell(label, { span: 4, w: wLab, jc: 'right', fill, color, bold }), cell(money(value), { w: w[4], jc: 'right', fill, color, bold })]);
+  let t = tr([cell('Description', { w: w[0], fill: NAVY, color: 'FFFFFF', bold: true }), cell('Grade', { w: w[1], fill: NAVY, color: 'FFFFFF', bold: true, jc: 'center' }), cell('Qty', { w: w[2], fill: NAVY, color: 'FFFFFF', bold: true, jc: 'center' }),
+    cell('Unit', { w: w[3], fill: NAVY, color: 'FFFFFF', bold: true, jc: 'center' }), cell('Total', { w: w[4], fill: NAVY, color: 'FFFFFF', bold: true, jc: 'center' })], true);
+  const postGroups = pr.groups.filter(g => !g.other && g.posts.length);
+  if (postGroups.length) {
+    t += band('Manpower', RED, 'FFFFFF');
+    postGroups.forEach(g => {
+      if (postGroups.length > 1 || g.name !== 'General') t += band(g.name, HEAD);
+      g.posts.forEach(p => { t += line(p.name || '', p.grade || '', String(p.qty != null ? p.qty : p.officers), money(p.unit), money(p.monthly)); });
+    });
+  }
+  pr.groups.filter(g => g.other).forEach(g => {
+    const shown = g.posts.filter(p => !p.absorbed);
+    if (!shown.length) return;
+    t += band(g.name, RED, 'FFFFFF');
+    shown.forEach(p => { t += line(p.name || '', '', String(p.qty == null ? '' : p.qty), money(p.unit), money(p.monthly)); });
+  });
+  if (pr.setupOnceOff) t += band('Startup Costs', RED, 'FFFFFF') + tr([cell('Setup and equipment, once-off at the start of the contract (invoiced once; not in the monthly total)', { span: 4, w: wLab }), cell(money(pr.setupOnceOff), { w: w[4], jc: 'right' })]);
+  t += amount('Sub-Total', pr.monthly, NAVY, 'FFFFFF', true) + amount('Vat @ ' + pr.vatPct + '%', pr.vat, HEAD, null, true) + amount('Total', pr.inclVat, NAVY, 'FFFFFF', true) +
+    amount('Contract value over ' + pr.months + ' months (excl. VAT)', pr.contract, null, null, true);
+  const tblBorders = '<w:tblBorders>' + ['top', 'left', 'bottom', 'right'].map(x => bdr(x, OUTER)).join('') + bdr('insideH', LINE) + bdr('insideV', LINE) + '</w:tblBorders>';
+  const grid = '<w:tblGrid>' + w.map(x => '<w:gridCol w:w="' + x + '"/>').join('') + '</w:tblGrid>';
+  return '<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/>' + tblBorders + '<w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="60" w:type="dxa"/><w:right w:w="60" w:type="dxa"/></w:tblCellMar><w:tblLook w:val="04A0"/></w:tblPr>' + grid + t + '</w:tbl>';
+}
 // A caption above a quote table, as the split schedule's.
 function pgDocxQuoteCaption(text, first) {
   return '<w:p><w:pPr><w:keepNext/><w:spacing w:before="' + (first ? 0 : 200) + '" w:after="60"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:b/><w:color w:val="003057"/><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr><w:t xml:space="preserve">' + _xmlEsc(text) + '</w:t></w:r></w:p>';
@@ -16377,7 +16530,8 @@ function pgDocxData(pr) {
   const posts = [], lines = [], shifts = [];
   const byId = {}; pbHeadings.forEach(h => h.posts.forEach(p => { byId[p.id] = { p, h }; }));
   pr.groups.forEach(g => g.posts.forEach(p => {
-    lines.push({ 'line.group': g.name, 'line.name': p.name, 'line.officers': g.other ? '' : String(p.officers), 'line.monthly': pgMoney(p.monthly) });
+    if (p.absorbed) return;   // v7.10.77: absorbed into the post rates
+    lines.push({ 'line.group': g.name, 'line.name': p.name, 'line.officers': g.other ? '' : String(p.officers), 'line.qty': p.qty != null && p.qty !== '' ? String(p.qty) : (g.other ? '' : String(p.officers)), 'line.unit': p.unit != null ? pgMoney(p.unit) : '', 'line.monthly': pgMoney(p.monthly) });
     if (g.other) return;
     const live = p.postId != null ? byId[p.postId] : null; const lp = live && live.p;
     posts.push({ 'post.group': g.name, 'post.name': p.name, 'post.grade': p.grade || (lp ? ((grades.find(x => +x.id === +lp.grade_id) || {}).code || '') : ''),
