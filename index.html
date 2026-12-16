@@ -952,7 +952,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
     <button class="btn btn-primary" id="login-setpw-btn" style="display:none;width:100%;justify-content:center;padding:11px;" onclick="submitNewPassword()">Set Password</button>
     <div style="margin-top:8px;">
               <div class="env-label" style="font-size:13px;font-weight:800;letter-spacing:0.08em;color:var(--navy);"></div>
-              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.78 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
+              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.79 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
             </div>
     <!-- PWA install: hidden automatically when already running as the installed app -->
     <div id="pwa-install-wrap" style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px;">
@@ -992,7 +992,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
       </div>
       <div style="margin-top:8px;display:flex;flex-direction:column;gap:3px;align-items:flex-start;">
         <div class="env-label" style="font-size:10px;font-weight:800;letter-spacing:0.08em;color:rgba(255,255,255,0.7);"></div>
-        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.78 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
+        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.79 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
       </div>
     </div>
   </aside>
@@ -11701,6 +11701,7 @@ function pbLabourCalc(p) {
   const ratio = (k, label) => { const r = R.ratios[PB_RATIO_CODES[k]]; if (!r || r.value == null) { errors.push('HR calculation ratio "' + label + '" is not set as at ' + asAt + ' (Human Resources → HR Calculation Ratios).'); return 0; } return r.value; };
   if (!grade) errors.push('Pick a grade for the post.');
   if (pbOfficersOverride(p)) warnings.push('Officers set by hand to ' + pbOfficersOverride(p) + ' (the shift grid needs ' + pbOfficersDerived(p) + '): ' + (p.officers_override_reason || 'no reason recorded'));
+  pbAskWarnings(p).forEach(w => warnings.push('Unanswered ' + w));   // v7.10.79: an asks rule nobody has answered on this post
   if (!area) errors.push(pbQuoteAreaReady() ? 'Pick an area on the Basic info tab (or an area for this post).' : 'Pick an area for the post (the quote has no area until sql/add_quote_area.sql runs on this database' + (pbQ && pbQ.site_id ? '; the site has none either).' : ').'));
   // 1. Salary
   let promulgated = 0, hourly = 0;
@@ -14408,6 +14409,7 @@ async function pbToggleChecklist(postId, kind, itemId, cb) {
     _pbSupportEval = null;   // the next conflict check must see this tick, render or no render
     // A tick may itself be another condition's trigger — repaint while any exist.
     if (pbActiveRules('implies').length) renderQuoteEditor();
+    if (on) await pbAskAfterTick(postId, ruleKind, String(itemId));   // v7.10.79: a tick may open a question
   } catch (e) { cb.checked = !on; showStatus('Could not save: ' + e.message, 'error'); }
 }
 // Override an item or course a condition ticked: the 'on' row goes, an 'off' row with the reason
@@ -14762,7 +14764,7 @@ function pbLabourTableHtml(pr) {
     g.posts.forEach(p => {
       const live = pr.labour && pr.labour[p.postId];
       const areaName = live && live.area ? live.area.description : '';
-      rows += '<tr' + (p.priced === false ? ' style="color:#FA0A11;"' : '') + '><td>' + pbEsc(p.name || 'An unnamed post') + (p.priced === false ? ' <span title="' + pbEsc((live ? live.errors : []).join(' ')) + '">⚠ not priced</span>' : '') + '</td>' +
+      rows += '<tr' + (p.priced === false ? ' style="color:#FA0A11;"' : '') + '><td>' + pbEsc(p.name || 'An unnamed post') + (p.priced === false ? ' <span title="' + pbEsc((live ? live.errors : []).join(' ')) + '">⚠ not priced</span>' : '') + (live && live.warnings && live.warnings.some(w => /^Unanswered /.test(w)) ? ' <span style="color:#B45309;" title="' + pbEsc(live.warnings.filter(w => /^Unanswered /.test(w)).join(' ')) + '">⚠ question open</span>' : '') + '</td>' +
         '<td>' + pbEsc(p.grade || '—') + '</td><td>' + pbEsc(areaName || '—') + '</td><td class="num">' + pbEsc(p.officers) + '</td>' +
         '<td class="num">' + pgMoney(p.costPerOfficer) + '</td><td class="num">' + pbEsc(p.marginPct != null ? p.marginPct + '%' : '') + '</td><td class="num">' + pgMoney(p.pricePerOfficer) + '</td>' +
         '<td class="num">' + pgMoney(p.absorbedPerOfficer || 0) + '</td><td class="num">' + pgMoney(p.unit != null ? p.unit : p.pricePerOfficer) + '</td></tr>';
@@ -17882,6 +17884,7 @@ async function pbStatAllowToggle(postId, allowanceId, isAuto, el) {
         p.statAllow[+allowanceId] = { state: 'on', reason: '' };
       }
       renderQuoteEditor();
+      if (rSt) await pbAskAfterTick(postId, 'statutory', rSt.code);   // v7.10.79
       return;
     }
     // Unticking. A 'requires' target stays while its trigger is active.
@@ -17962,10 +17965,17 @@ async function pbAmtSave(postId, itemId, el, table, idCol, mapKey) {
     const row = { post_id: postId, rate_amount: n };
     row[idCol] = itemId;
     await api(table, 'POST', row, '');
+    const fresh = (p[mapKey] || {})[+itemId] == null;
     p[mapKey] = p[mapKey] || {};
     p[mapKey][+itemId] = n;
     _pbSupportEval = null;   // an amount is an inclusion: the next conflict check must see it
     el.value = 'R ' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    if (fresh) {   // v7.10.79: a new inclusion may open a question
+      const kindOf = mapKey === 'discAllow' ? 'discretionary' : 'incentive';
+      const tableOf = mapKey === 'discAllow' ? 'quote_discretionary_allowances' : 'quote_discretionary_incentives';
+      const rIt = pbCurrentByCode(allData[tableOf], pbQuoteAsAt()).find(x => +x.id === +itemId);
+      if (rIt) await pbAskAfterTick(postId, kindOf, rIt.code);
+    }
   } catch (e) { showStatus('Could not save the amount: ' + e.message, 'error'); }
 }
 function pbDiscAmtChange(postId, itemId, el) {
@@ -20445,6 +20455,114 @@ function pbRuleRemovalBlock(p, kind, code) {
   return null;
 }
 
+// ── Asks rules (v7.10.79) ─────────────────────────────────────────────────────
+// An 'asks' rule puts a QUESTION to the user: IF one of its triggers is ticked on a post THEN
+// which ONE of its targets applies? (Richard: an armed officer → which weapon; and, both ways,
+// a weapon → which officer.) Nothing ticks itself: the answer is written as an ordinary tick
+// through the same writers a hand tick uses, so it prices, can be changed and obeys the other
+// rules. pbAskOpen(p) is the one reader of what is still unanswered: a side with something active
+// and nothing active on the other side. The question itself is asked at the moment of a hand
+// tick (pbAskAfterTick, from the statutory toggle, the amount boxes and the checklists); a post
+// condition as a trigger only warns, so shift-grid editing is never interrupted.
+function pbAskOpen(p) {
+  const active = pbActiveAllowSet(p);
+  const on = m => pbTriggerActive(p, m, active);
+  const out = [];
+  pbActiveRules('asks').forEach(rule => {
+    const { triggers, targets } = pbRuleParts(rule);
+    if (!triggers.length || !targets.length) return;
+    const trigOn = triggers.filter(on), targOn = targets.filter(on);
+    if (trigOn.length && !targOn.length) out.push({ rule, because: trigOn[0], options: targets, side: 'target' });
+    else if (rule.both_ways && targOn.length && !trigOn.length) {
+      const opts = triggers.filter(t => t.kind !== 'post');   // a post condition cannot be ticked as an answer
+      if (opts.length) out.push({ rule, because: targOn[0], options: opts, side: 'trigger' });
+    }
+  });
+  return out;
+}
+function pbAskWarnings(p) {
+  return pbAskOpen(p).map(q => '"' + q.rule.name + '": ' + pbAllowLabelFor(q.because.kind, q.because.code) + ' is ticked, but none of ' +
+    q.options.map(o => pbAllowLabelFor(o.kind, o.code)).join(' / ') + ' is chosen.');
+}
+// After a hand tick of (kind, code): ask every asks rule that tick opened, one dialog at a time.
+async function pbAskAfterTick(postId, kind, code) {
+  const p = pbHeadings.flatMap(h => h.posts).find(x => +x.id === +postId);
+  if (!p || !pbActiveRules('asks').length) return;
+  _pbSupportEval = null;
+  const isMe = m => m.kind === kind && String(m.code) === String(code);
+  const mine = pbAskOpen(p).filter(q => (q.side === 'target' ? pbRuleParts(q.rule).triggers : pbRuleParts(q.rule).targets).some(isMe));
+  for (const q of mine) {
+    if (!pbAskOpen(p).some(x => +x.rule.id === +q.rule.id && x.side === q.side)) continue;   // an earlier answer may have settled it
+    const pick = await pbAskDialog(p, q);
+    if (!pick) continue;
+    const ok = await pbAskWrite(p, pick.kind, pick.code);
+    if (ok) await pbAskAfterTick(postId, pick.kind, pick.code);   // the answer may itself open another question
+  }
+  renderQuoteEditor();
+}
+// The question: one choice among the options, or Decide later. Resolves to the member picked or null.
+function pbAskDialog(p, q) {
+  return new Promise(resolve => {
+    const wrap = document.createElement('div');
+    const onKey = e => { if (e.key === 'Escape') done(null); };
+    const done = v => { document.removeEventListener('keydown', onKey); wrap.remove(); resolve(v); };
+    const because = pbAllowLabelFor(q.because.kind, q.because.code);
+    wrap.innerHTML =
+      `<div class="modal-overlay pb-ask" style="z-index:100000;">
+         <div class="modal" style="width:460px;">
+           <div class="modal-header"><div class="modal-title">${pbEsc(q.rule.name)}</div>
+             <button class="modal-close" data-act="later">×</button></div>
+           <div class="modal-body">
+             <div style="font-size:13px;color:var(--text2);margin-bottom:10px;">${pbEsc(because)} is ticked on <strong>${pbEsc(p.name || 'this post')}</strong>. Which of these applies?</div>
+             ${q.options.map((o, i) => `<label style="display:flex;align-items:center;gap:8px;font-size:13px;padding:5px 0;cursor:pointer;"><input type="radio" name="pb-ask-pick" value="${i}"> ${pbEsc(pbAllowLabelFor(o.kind, o.code))}</label>`).join('')}
+             <div class="pb-ask-err" style="display:none;color:var(--red);font-size:12px;margin-top:6px;"></div>
+             <div style="font-size:11px;color:var(--text3);margin-top:10px;">The choice is written as an ordinary tick on the post — change it there later if need be. Until one is chosen the post carries a warning.</div>
+           </div>
+           <div class="modal-footer">
+             <button class="btn btn-secondary" data-act="later">Decide later</button>
+             <button class="btn btn-primary" data-act="ok">Tick it</button>
+           </div>
+         </div>
+       </div>`;
+    wrap.querySelectorAll('[data-act="later"]').forEach(b => b.onclick = () => done(null));
+    wrap.querySelector('[data-act="ok"]').onclick = () => {
+      const r = wrap.querySelector('input[name="pb-ask-pick"]:checked');
+      if (!r) { const e = wrap.querySelector('.pb-ask-err'); e.textContent = 'Pick one, or Decide later.'; e.style.display = ''; return; }
+      const o = q.options[+r.value];
+      const clash = pbRuleConflict(p, o.kind, String(o.code));
+      if (clash) { const e = wrap.querySelector('.pb-ask-err'); e.textContent = clash.message; e.style.display = ''; return; }
+      done(o);
+    };
+    document.addEventListener('keydown', onKey);
+    document.body.appendChild(wrap);
+    const first = wrap.querySelector('input[name="pb-ask-pick"]'); if (first) first.focus();
+  });
+}
+// Write an answer as the hand tick it stands for. Returns true when it landed.
+async function pbAskWrite(p, kind, code) {
+  const me = +((typeof currentUser !== 'undefined' && currentUser && currentUser.personId) || 0) || null;
+  try {
+    if (kind === 'statutory') {
+      const r = pbCurrentByCode(allData['quote_statutory_allowances'], pbQuoteAsAt()).find(x => x.code === code);
+      if (!r) { showStatus('No statutory allowance "' + code + '" applies at the contract start date', 'error'); return false; }
+      p.statAllow = p.statAllow || {};
+      const where = 'post_id=eq.' + p.id + '&statutory_allowance_id=eq.' + r.id;
+      if (p.statAllow[+r.id]) await api('quote_post_statutory_allowances', 'DELETE', null, where);
+      await api('quote_post_statutory_allowances', 'POST', { post_id: p.id, statutory_allowance_id: r.id, state: 'on', created_by: me }, '');
+      p.statAllow[+r.id] = { state: 'on', reason: '' };
+    } else if (kind === 'support' || kind === 'training') {
+      const t = PB_CHECKLIST_TABLES[kind === 'support' ? 'accessory' : 'training'];
+      const id = +code;
+      if (kind === 'support') { const it = pbSupportItemById(id); if (it && pbItemCategory(it) !== 'workforce') { showStatus((it.name || 'The item') + ' is a quote-level item — tick it on its own tab', 'error'); return false; } }
+      p[t.set] = p[t.set] || new Set();
+      if ((p[t.off] || {})[id] != null) { await api(t.table, 'DELETE', null, 'post_id=eq.' + p.id + '&' + t.fk + '=eq.' + id); delete p[t.off][id]; }
+      if (!p[t.set].has(id)) { await api(t.table, 'POST', { post_id: p.id, [t.fk]: id }, '', { prefer: 'return=minimal' }); p[t.set].add(id); }
+    } else { showStatus('An answer must be a statutory allowance, a workforce support item or a training course — ' + pbAllowLabelFor(kind, code) + ' carries an amount; enter it on the post', 'error'); return false; }
+    _pbSupportEval = null;
+    return true;
+  } catch (e) { showStatus('Could not save the choice: ' + e.message, 'error'); return false; }
+}
+
 // ── Conditions & Rules (v7.9.66) — one fixpoint over the whole quote ─────────
 // A single rule table (quote_condition_rules / quote_condition_rule_members) replaced the old
 // two-table, two-phase split (allowance rules resolved first, support-item rules consumed that
@@ -20582,7 +20700,7 @@ function pbSupportSqlHint(e, kind) {
 }
 
 // ── The admin screen: Conditions & Rules ─────────────────────────────────────
-let _condState = { editing: null, type: null, _confirmDel: null };   // editing: null | 'new' | rule id
+let _condState = { editing: null, type: null, bothWays: null, _confirmDel: null };   // editing: null | 'new' | rule id; bothWays: the asks tick while editing (v7.10.79)
 
 async function renderCondRules() {
   pbActiveSchema = null;
@@ -20645,7 +20763,8 @@ function _condTrainingGroup(title) {
 const COND_TYPES = {
   exclusive: { badge: 'only one may be active', hint: 'Pick the items that may never be active together on a post — only one of them will be allowed.' },
   requires:  { badge: 'requires', hint: 'When any trigger is active, every target must already be active: the trigger is refused without them, and a target cannot be cleared while a trigger is active.' },
-  implies:   { badge: 'auto-includes', hint: 'When any trigger is active, the targets tick themselves — a statutory allowance the way the night rule always has, or a support item or training course the way Support Items conditions always have — and may be overridden off with a reason.' }
+  implies:   { badge: 'auto-includes', hint: 'When any trigger is active, the targets tick themselves — a statutory allowance the way the night rule always has, or a support item or training course the way Support Items conditions always have — and may be overridden off with a reason.' },
+  asks:      { badge: 'asks which', hint: 'When a trigger is ticked by hand, the user is asked which ONE of the targets applies; the answer is written as an ordinary tick. Nothing ticks itself. While a trigger is active and none of the targets is ticked, the post carries a warning. A post condition as a trigger only warns — it never interrupts shift-grid editing.' }   // v7.10.79
 };
 
 function _condPaint() {
@@ -20659,6 +20778,7 @@ function _condPaint() {
   const chips = r => {
     const { triggers, targets, members: mem } = pbRuleParts(r);
     if (r.rule_type === 'exclusive' || (!triggers.length && !targets.length)) return mem.map(chip).join(word('OR'));
+    if (r.rule_type === 'asks') return word('IF') + triggers.map(chip).join(word('OR')) + word('THEN ASK WHICH OF') + targets.map(chip).join(word('OR')) + (r.both_ways ? word('⇄ BOTH WAYS') : '');   // v7.10.79
     return word('IF') + triggers.map(chip).join(word('OR')) + word(r.rule_type === 'implies' ? 'THEN TICK' : 'THEN NEEDS') + targets.map(chip).join(word('AND'));
   };
 
@@ -20698,11 +20818,16 @@ function _condPaint() {
     const extra = () => _condItemGroups(['Workforce Support Items', 'Contract Support Items', 'Service Support Items']).concat([_condTrainingGroup('Training Courses')]);
     const memberGroups = _condItems(false).concat(extra());
     const triggerGroups = _condItems(true).concat(extra());
-    const targetGroups = type === 'implies' ? _condItems(false).slice(0, 1).concat(extra()) : _condItems(false).concat(extra());
+    // v7.10.79: an asks target is something the answer can TICK on the post — a statutory allowance, a
+    // workforce item or a course; never an amount (discretionary / incentive) nor a quote-level item.
+    const askTargets = () => _condItems(false).slice(0, 1).concat(_condItemGroups(['Workforce Support Items']).slice(0, 1), [_condTrainingGroup('Training Courses')]);
+    const targetGroups = type === 'implies' ? _condItems(false).slice(0, 1).concat(extra()) : type === 'asks' ? askTargets() : _condItems(false).concat(extra());
+    const bothWays = st.bothWays != null ? st.bothWays : !!(rule && rule.both_ways);
     const body = type === 'exclusive'
       ? picker('member', memberGroups)
-      : section('IF any of these is active on the post', picker('trigger', triggerGroups)) +
-        section(type === 'implies' ? 'THEN tick these automatically' : 'THEN all of these must already be active', picker('target', targetGroups));
+      : section(type === 'asks' ? 'IF one of these is ticked on the post' : 'IF any of these is active on the post', picker('trigger', triggerGroups)) +
+        section(type === 'implies' ? 'THEN tick these automatically' : type === 'asks' ? 'THEN ask which ONE of these applies' : 'THEN all of these must already be active', picker('target', targetGroups)) +
+        (type === 'asks' ? `<label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text2);margin-top:12px;cursor:pointer;"><input type="checkbox" id="cond-both" ${bothWays ? 'checked' : ''} onchange="_condState.bothWays=this.checked"> Also ask the other way round — ticking one of the THEN items asks which of the IF items applies (a trigger that is a post condition is left out of that question)</label>` : '');
     editor = `
     <div style="background:var(--bg2);border:2px solid var(--navy);border-radius:8px;padding:14px 16px;margin-bottom:12px;">
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:6px;">
@@ -20712,13 +20837,14 @@ function _condPaint() {
           <option value="exclusive" ${type === 'exclusive' ? 'selected' : ''}>Only one may be active</option>
           <option value="requires" ${type === 'requires' ? 'selected' : ''}>Requires (if this, then that must be on)</option>
           <option value="implies" ${type === 'implies' ? 'selected' : ''}>Auto-includes (if this, tick that)</option>
+          <option value="asks" ${type === 'asks' ? 'selected' : ''}>Asks (if this, ask which of those)</option>
         </select>
       </div>
       <div style="font-size:11px;color:var(--text3);margin-bottom:6px;">${COND_TYPES[type].hint}</div>
       ${body}
       <div style="display:flex;gap:8px;margin-top:12px;">
         <button class="btn btn-sm btn-primary" onclick="_condSave(${rule ? rule.id : 'null'})">Save condition</button>
-        <button class="btn btn-sm btn-ghost" onclick="_condState.editing=null;_condState.type=null;_condPaint()">Cancel</button>
+        <button class="btn btn-sm btn-ghost" onclick="_condState.editing=null;_condState.type=null;_condState.bothWays=null;_condPaint()">Cancel</button>
       </div>
     </div>`;
   }
@@ -20726,7 +20852,7 @@ function _condPaint() {
   out.innerHTML = `
     <div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;">
       <span style="flex:1 1 auto;"></span>
-      ${st.editing == null ? `<button class="btn btn-sm btn-primary" onclick="_condState.editing='new';_condState.type='exclusive';_condPaint()">+ New condition</button>` : ''}
+      ${st.editing == null ? `<button class="btn btn-sm btn-primary" onclick="_condState.editing='new';_condState.type='exclusive';_condState.bothWays=null;_condPaint()">+ New condition</button>` : ''}
     </div>
     ${editor}${list}
     <div style="font-size:11px;color:var(--text3);margin-top:6px;">
@@ -20735,13 +20861,16 @@ function _condPaint() {
       support item or training course is ticked. THEN targets a statutory allowance, a support item or a training
       course — any of them can now drive any other, including a support item or course driving an allowance, which
       was never possible while these were two separate screens. Unticking anything a condition ticked, or an item
-      that a "requires" rule needs, asks for a reason or is refused. Messages name the rule.
+      that a "requires" rule needs, asks for a reason or is refused. Messages name the rule. An "asks" condition
+      puts a question to the user instead: tick an armed officer's allowance and it asks which weapon, and with
+      "both ways" on, tick a weapon and it asks which officer.
     </div>`;
 }
 
-function _condEdit(id) { _condState.editing = id; _condState.type = null; _condPaint(); }
+function _condEdit(id) { _condState.editing = id; _condState.type = null; _condState.bothWays = null; _condPaint(); }
 
 async function _condSave(id) {
+  const rules_ = allData['quote_condition_rules'] || [];
   const name = String((document.getElementById('cond-name') || {}).value || '').trim();
   if (!name) { showStatus('Give the condition a name', 'error'); return; }
   const type = String((document.getElementById('cond-type') || {}).value || 'exclusive');
@@ -20754,7 +20883,9 @@ async function _condSave(id) {
     if (!trig.length || !targ.length) { showStatus('Pick at least one trigger (IF) and one target (THEN)', 'error'); return; }
     const both = targ.find(t => trig.some(x => x.kind === t.kind && x.code === t.code));
     if (both) { showStatus(pbAllowLabelFor(both.kind, both.code) + ' cannot be both a trigger and a target', 'error'); return; }
+    if (type === 'asks' && targ.length < 2) { showStatus('An asks condition needs at least two things to choose between — with one there is nothing to ask', 'error'); return; }   // v7.10.79
   }
+  const bothWays = type === 'asks' && !!((document.getElementById('cond-both') || {}).checked);
   // A type switch hides members the new type can't hold (a post condition is never an exclusive
   // member; a discretionary/incentive allowance is never an implies target). Saving would drop
   // them silently — say so and ask first.
@@ -20771,19 +20902,24 @@ async function _condSave(id) {
   try {
     let rid = id;
     if (rid == null) {
-      const made = await api('quote_condition_rules', 'POST', { rule_type: type, name, created_by: me }, 'select=id');
+      const row = { rule_type: type, name, created_by: me };
+      if (type === 'asks') row.both_ways = bothWays;   // v7.10.79: only an asks rule carries it (an older database refuses the column; the hint names the file)
+      const made = await api('quote_condition_rules', 'POST', row, 'select=id');
       rid = Array.isArray(made) ? made[0].id : made.id;
     } else {
-      await api('quote_condition_rules', 'PATCH', { name, rule_type: type }, 'id=eq.' + rid);
+      const patch = { name, rule_type: type };
+      if (type === 'asks') patch.both_ways = bothWays; else if (id != null && (rules_.find(r => +r.id === +id) || {}).both_ways) patch.both_ways = false;
+      await api('quote_condition_rules', 'PATCH', patch, 'id=eq.' + rid);
       await api('quote_condition_rule_members', 'DELETE', null, 'rule_id=eq.' + rid);
     }
     const rows = picked.map(m => ({ rule_id: rid, kind: m.kind, code: m.code, role: type === 'exclusive' ? 'member' : m.role }));
     await api('quote_condition_rule_members', 'POST', rows, '');
     showStatus('Condition saved');
-    _condState.editing = null; _condState.type = null;
+    _condState.editing = null; _condState.type = null; _condState.bothWays = null;
     await renderCondRules();
   } catch (e) {
-    const hint = /404|PGRST205|role|rule_type|check constraint|kind/i.test(e.message) ? ' — has sql/unify_condition_rules.sql been run?' : '';
+    const hint = type === 'asks' && /both_ways|rule_type|check constraint|PGRST204|42703|23514/i.test(e.message) ? ' — an asks condition needs sql/add_condition_asks.sql on this database.'
+      : /404|PGRST205|role|rule_type|check constraint|kind/i.test(e.message) ? ' — has sql/unify_condition_rules.sql been run?' : '';
     showStatus('Could not save the condition: ' + e.message + hint, 'error');
   }
 }
