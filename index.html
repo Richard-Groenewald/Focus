@@ -952,7 +952,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
     <button class="btn btn-primary" id="login-setpw-btn" style="display:none;width:100%;justify-content:center;padding:11px;" onclick="submitNewPassword()">Set Password</button>
     <div style="margin-top:8px;">
               <div class="env-label" style="font-size:13px;font-weight:800;letter-spacing:0.08em;color:var(--navy);"></div>
-              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.79 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
+              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.80 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
             </div>
     <!-- PWA install: hidden automatically when already running as the installed app -->
     <div id="pwa-install-wrap" style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px;">
@@ -992,7 +992,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
       </div>
       <div style="margin-top:8px;display:flex;flex-direction:column;gap:3px;align-items:flex-start;">
         <div class="env-label" style="font-size:10px;font-weight:800;letter-spacing:0.08em;color:rgba(255,255,255,0.7);"></div>
-        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.79 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
+        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.80 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
       </div>
     </div>
   </aside>
@@ -14391,7 +14391,11 @@ async function pbToggleChecklist(postId, kind, itemId, cb) {
     if (auto) {
       p[t.off] = p[t.off] || {};
       if (on) { await api(t.table, 'DELETE', null, where); delete p[t.off][+itemId]; p[t.set].delete(+itemId); }
-      else { cb.checked = true; p[t.pending] = +itemId; }
+      else {   // v7.10.80: offer to untick the hand tick holding it, else the reason row with the reason it is held
+        cb.checked = true;
+        await pbAutoUntick(p, ruleKind, String(itemId), 'input[onchange*="pbToggleChecklist(' + postId + ", '" + kind + "', " + itemId + ',"]', () => { p[t.pending] = +itemId; });
+        return;
+      }
       renderQuoteEditor();
       return;
     }
@@ -17900,9 +17904,12 @@ async function pbStatAllowToggle(postId, allowanceId, isAuto, el) {
     }
     // Unticking an AUTO item needs a reason - never silently, and never via a native
     // prompt() dialog (browsers quietly block those; the New-version button taught us).
-    // An inline reason row opens under the item instead.
-    p._statOvrPending = +allowanceId;
-    renderQuoteEditor();
+    // An inline reason row opens under the item instead — or, v7.10.80, when a plain hand tick
+    // is what holds it, the offer to untick both.
+    {
+      const rSt = pbCurrentByCode(allData['quote_statutory_allowances'], pbQuoteAsAt()).find(x => +x.id === +allowanceId);
+      await pbAutoUntick(p, 'statutory', rSt ? rSt.code : '', 'input[onchange*="pbStatAllowToggle(' + postId + ',' + allowanceId + ',"]', () => { p._statOvrPending = +allowanceId; });
+    }
   } catch (e) {
     showStatus('Could not save the allowance: ' + e.message, 'error');
     renderQuoteEditor();
@@ -20439,6 +20446,29 @@ function pbRuleConflict(p, kind, code) {
     const missing = targets.find(t => !active.has(t.kind + ':' + t.code));
     if (missing) { const other = pbAllowLabelFor(missing.kind, missing.code); return { rule: rule.name, other, message: '"' + rule.name + '" — ' + other + ' must be active on this post first' }; }
   }
+  // v7.10.80: would the tick make an implies rule tick a member of an exclusive rule whose other
+  // member is already active? (Richard's rules: an armed OPERATOR asks which firearm; the firearm
+  // implies the armed RESPONSE OFFICER allowance; the two allowances are exclusive — the answer
+  // used to go through and leave both active.) The closure is judged on this post's facts.
+  const would = new Set(active); would.add(kind + ':' + code);
+  const via = {};
+  for (let i = 0; i < 20; i++) {
+    let grew = false;
+    for (const rule of pbActiveRules('implies')) {
+      const { triggers, targets } = pbRuleParts(rule);
+      if (!triggers.some(t => pbTriggerActive(p, t, would))) continue;
+      targets.forEach(t => { const k = t.kind + ':' + t.code; if (!would.has(k)) { would.add(k); via[k] = rule.name; grew = true; } });
+    }
+    if (!grew) break;
+  }
+  for (const rule of pbActiveRules('exclusive')) {
+    const on = pbRuleParts(rule).members.filter(m => would.has(m.kind + ':' + m.code));
+    if (on.length < 2) continue;
+    const added = on.find(m => via[m.kind + ':' + m.code]); if (!added) continue;   // both already active: not this tick's doing
+    const other = on.find(m => m !== added && !via[m.kind + ':' + m.code]) || on.find(m => m !== added);
+    const a = pbAllowLabelFor(added.kind, added.code), o = pbAllowLabelFor(other.kind, other.code);
+    return { rule: rule.name, other: o, message: 'Blocked by "' + rule.name + '" — ' + pbAllowLabelFor(kind, code) + ' would tick ' + a + ' through "' + via[added.kind + ':' + added.code] + '" while ' + o + ' is active on this post' };
+  }
   return null;
 }
 // Would removing (kind, code) break a 'requires' rule whose trigger is active? Returns the
@@ -20453,6 +20483,90 @@ function pbRuleRemovalBlock(p, kind, code) {
     if (by) return '"' + rule.name + '" — required while ' + pbAllowLabelFor(by.kind, by.code) + (by.kind === 'post' ? '' : ' is active');
   }
   return null;
+}
+
+// ── Unticking something a rule holds (v7.10.80) ─────────────────────────────
+// Richard, 2026-12-16: "when i have ticked one that ticks another, and the relationship is both
+// ways, i cant untick". His hand tick of an allowance asked which firearm; the firearm then
+// IMPLIED that same allowance, so the hand tick read "auto" and unticking it only opened a reason
+// row, with no word of why. Now: pbImpliesHolders names the implies rules and triggers holding
+// an item; when every holder is itself a plain hand tick, unticking offers "Untick both" (the
+// holder goes, the item with it); otherwise the reason row opens WITH the reason it is held.
+function pbImpliesHolders(p, kind, code) {
+  const active = pbActiveAllowSet(p);
+  const out = [];
+  pbActiveRules('implies').forEach(rule => {
+    const { triggers, targets } = pbRuleParts(rule);
+    if (!targets.some(t => t.kind === kind && String(t.code) === String(code))) return;
+    triggers.filter(t => pbTriggerActive(p, t, active)).forEach(t => out.push({ rule, trigger: t }));
+  });
+  return out;
+}
+function pbStatRowFor(code) { return pbCurrentByCode(allData['quote_statutory_allowances'], pbQuoteAsAt()).find(x => x.code === code) || null; }
+// Is (kind, code) ticked on this post BY HAND (its own 'on' row), whatever the rules add?
+function pbFactIsHand(p, m) {
+  if (m.kind === 'statutory') { const r = pbStatRowFor(m.code); const s = r && (p.statAllow || {})[+r.id]; return !!(s && s.state === 'on'); }
+  if (m.kind === 'support') return (p.accessories || new Set()).has(+m.code);
+  if (m.kind === 'training') return (p.training || new Set()).has(+m.code);
+  return false;
+}
+// Remove the hand row of (kind, code). Returns true when there was one to remove.
+async function pbUntickHand(p, m) {
+  if (!pbFactIsHand(p, m)) return false;
+  if (m.kind === 'statutory') {
+    const r = pbStatRowFor(m.code);
+    await api('quote_post_statutory_allowances', 'DELETE', null, 'post_id=eq.' + p.id + '&statutory_allowance_id=eq.' + r.id);
+    delete p.statAllow[+r.id];
+    return true;
+  }
+  const t = PB_CHECKLIST_TABLES[m.kind === 'support' ? 'accessory' : 'training'];
+  await api(t.table, 'DELETE', null, 'post_id=eq.' + p.id + '&' + t.fk + '=eq.' + (+m.code));
+  p[t.set].delete(+m.code);
+  return true;
+}
+// The asks rule that joins (kind, code) to `m`: the item asks which of its targets, `m` among
+// them — or, both ways, the item is a target and `m` one of the triggers it asks about.
+function pbAskLinked(kind, code, m) {
+  const is = (x, k, c) => x.kind === k && String(x.code) === String(c);
+  return pbActiveRules('asks').find(rule => {
+    const { triggers, targets } = pbRuleParts(rule);
+    return (triggers.some(t => is(t, kind, code)) && targets.some(t => is(t, m.kind, m.code)))
+      || (rule.both_ways && targets.some(t => is(t, kind, code)) && triggers.some(t => is(t, m.kind, m.code)));
+  }) || null;
+}
+// The untick of an item that reads "auto". `openPending` marks the reason row open; `rowSel`
+// finds the item's checkbox again after the re-render so the explanation sits on its row.
+async function pbAutoUntick(p, kind, code, rowSel, openPending) {
+  const me = pbAllowLabelFor(kind, code);
+  const holders = pbImpliesHolders(p, kind, code);
+  // The circle: every holder is a plain hand tick that was (or could have been) the ANSWER to an
+  // asks question this very item opened — so unticking the item should take its answer with it.
+  const circle = holders.length > 0 && holders.every(h => h.trigger.kind !== 'post' && pbFactIsHand(p, h.trigger)
+    && !pbImpliesHolders(p, h.trigger.kind, h.trigger.code).length && pbAskLinked(kind, code, h.trigger));
+  if (circle) {
+    const names = [...new Set(holders.map(h => pbAllowLabelFor(h.trigger.kind, h.trigger.code)))];
+    const rules = [...new Set(holders.map(h => h.rule.name))];
+    const asks = [...new Set(holders.map(h => pbAskLinked(kind, code, h.trigger).name))];
+    const ok = await confirmDialog({
+      title: 'Untick ' + me + '?',
+      message: names.join(' and ') + (names.length > 1 ? ' were' : ' was') + ' ticked as the answer to "' + asks.join('", "') + '", and "' + rules.join('", "') + '" keeps ' + me + ' ticked while ' + (names.length > 1 ? 'they are' : 'it is') + ' on the post.\n\nUntick ' + (names.length > 1 ? 'them' : 'it') + ' as well? Otherwise everything stays as it is.',
+      confirmLabel: 'Untick ' + (names.length > 1 ? 'all' : 'both'), cancelLabel: 'Keep' });
+    if (ok) {
+      try { for (const h of holders) await pbUntickHand(p, h.trigger); await pbUntickHand(p, { kind, code }); }
+      catch (e) { showStatus('Could not save: ' + e.message, 'error'); }
+      _pbSupportEval = null;
+    }
+    renderQuoteEditor();
+    return;
+  }
+  openPending();
+  renderQuoteEditor();
+  const h = holders[0];
+  const why = h
+    ? '"' + h.rule.name + '" ticks ' + me + ' while ' + pbAllowLabelFor(h.trigger.kind, h.trigger.code) + (h.trigger.kind === 'post' ? '' : ' is active') + ' — untick that first, or give a reason to switch it off here.'
+    : me + ' ticks itself because this post has a shift crossing midnight — give a reason to switch it off.';
+  const el = rowSel ? document.querySelector(rowSel) : null;
+  if (el) pbRowFlash(el, why); else showStatus(why, 'error');
 }
 
 // ── Asks rules (v7.10.79) ─────────────────────────────────────────────────────
