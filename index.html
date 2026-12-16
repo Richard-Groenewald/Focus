@@ -952,7 +952,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
     <button class="btn btn-primary" id="login-setpw-btn" style="display:none;width:100%;justify-content:center;padding:11px;" onclick="submitNewPassword()">Set Password</button>
     <div style="margin-top:8px;">
               <div class="env-label" style="font-size:13px;font-weight:800;letter-spacing:0.08em;color:var(--navy);"></div>
-              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.77 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
+              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.78 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
             </div>
     <!-- PWA install: hidden automatically when already running as the installed app -->
     <div id="pwa-install-wrap" style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px;">
@@ -992,7 +992,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
       </div>
       <div style="margin-top:8px;display:flex;flex-direction:column;gap:3px;align-items:flex-start;">
         <div class="env-label" style="font-size:10px;font-weight:800;letter-spacing:0.08em;color:rgba(255,255,255,0.7);"></div>
-        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.77 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
+        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.78 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
       </div>
     </div>
   </aside>
@@ -12053,7 +12053,7 @@ async function loadProposalBuilder() {
   const root = pbRoot();
   if (!root) return;
   if (!oppData || !oppData.id) { root.innerHTML = '<p style="color:var(--text3);">Save the opportunity first to create quotes.</p>'; return; }
-  pbViewMode = 'list'; pbQ = null; pbHeadings = []; pbExpandedPosts = new Set(); pbDetailToggled = new Set(); pbPromptShown = {};
+  pbViewMode = 'list'; pbQ = null; pbHeadings = []; pbExpandedPosts = new Set(); pbDetailToggled = new Set(); pbChecklistOpen = new Set(); pbPromptShown = {};
   root.classList.remove('pb-fullscreen');
   root.innerHTML = '<p style="color:var(--text3);">Loading proposals…</p>';
   try {
@@ -12296,7 +12296,7 @@ async function openQuote(id) {
     }
     pbHeadings = pbGroupPostsByHeading(posts);
     pbEnsureUngrouped();
-    pbViewMode = 'editor'; pbExpandedPosts = new Set(); pbDetailToggled = new Set(); pbPromptShown = {};
+    pbViewMode = 'editor'; pbExpandedPosts = new Set(); pbDetailToggled = new Set(); pbChecklistOpen = new Set(); pbPromptShown = {};
     _wfState.editing = null; _wfState.open = new Set();   // v7.9.70: a quote's expanded/editing workforce rows never carry into the next quote
     _ctState.editing = null; _ctState.open = new Set(); _pbContractOvrPending = null;   // v7.9.77: the Contract tab's rows and reason row likewise
     _svState.editing = null; _svState.open = new Set();                                 // v7.10.30: the Service tab's rows
@@ -12869,15 +12869,44 @@ function pbSubcatTree(items, category, includeEmpty) {
   return out;
 }
 // A checklist column's rows as that tree, when the kind has subcategories.
-function pbChecklistGrouped(kind, items, rowOf) {
+// v7.10.78: every group and subcategory heading folds (Richard 2026-12-16: "making the major and
+// minor categories collapsable. default the collapsed when opening first time") — opts.open is the
+// Set of keys ('g:<group>' / 's:<subId>') the user has opened, opts.toggle(key) the handler text,
+// opts.ticked(item) says whether a row is ticked so a folded heading can read "2 of 5 ticked".
+function pbChecklistGrouped(kind, items, rowOf, opts) {
   const cat = PB_ITEM_KINDS[kind] ? PB_ITEM_KINDS[kind].sub : null;   // v7.9.74: every kind has a family (training, contract, service and uniform too)
   if (!cat || !pbSubcats(cat, true).length) return items.map(rowOf).join('');
-  const groupH = t => '<div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:var(--navy);margin:7px 0 2px;">' + pbEsc(t) + '</div>';
-  const subH = t => '<div style="font-size:11px;font-weight:700;color:var(--text2);margin:4px 0 1px 14px;">' + pbEsc(t) + '</div>';
+  const o = opts || {}, openSet = o.open || null, foldable = !!(openSet && o.toggle);
+  const isOpen = key => !foldable || openSet.has(key);
+  const caret = key => foldable ? '<span class="pb-cl-caret" style="display:inline-block;width:11px;color:var(--text3);">' + (isOpen(key) ? '▾' : '▸') + '</span>' : '';
+  const count = (rows, n) => n ? ' <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--text3);">· ' + (o.ticked ? rows.filter(o.ticked).length + ' of ' : '') + n + (n === 1 ? ' item' : ' items') + (o.ticked ? ' ticked' : '') + '</span>' : '';
+  const attrs = key => foldable ? ' class="pb-cl-head" data-cl-key="' + pbEsc(key) + '" style="cursor:pointer;user-select:none;" title="' + (isOpen(key) ? 'Collapse' : 'Expand') + '" onclick="' + o.toggle(key) + '"' : '';
+  const groupH = (t, key, rows, n) => '<div' + attrs(key) + '><div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:var(--navy);margin:7px 0 2px;">' + caret(key) + pbEsc(t) + (isOpen(key) ? '' : count(rows, n)) + '</div></div>';
+  const subH = (t, key, rows, n) => '<div' + attrs(key) + '><div style="font-size:11px;font-weight:700;color:var(--text2);margin:4px 0 1px 14px;">' + caret(key) + pbEsc(t) + (isOpen(key) ? '' : count(rows, n)) + '</div></div>';
   return pbSubcatTree(items, cat).map(n => {
-    const subs = n.subs.map(sn => { const inner = sn.items.map(rowOf).join(''); return inner ? (n.single ? '' : subH(pbSubName(sn.sub))) + '<div style="margin-left:' + (n.single ? 14 : 28) + 'px;">' + inner + '</div>' : ''; }).join('');
-    return subs ? groupH(n.group) + subs : '';
+    const gKey = 'g:' + (n.groupName || 'unfiled');
+    const parts = n.subs.map(sn => {
+      const rows = sn.items.filter(r => rowOf(r) !== '');       // rows the column would print (a workforce item on the Contract tab prints nothing)
+      if (!rows.length) return null;
+      const sKey = n.single ? gKey : 's:' + (sn.sub ? sn.sub.id : 'unfiled');
+      const body = isOpen(gKey) && isOpen(sKey) ? '<div style="margin-left:' + (n.single ? 14 : 28) + 'px;">' + rows.map(rowOf).join('') + '</div>' : '';
+      return { rows, html: (n.single || !isOpen(gKey) ? '' : subH(pbSubName(sn.sub), sKey, rows, rows.length)) + body };
+    }).filter(Boolean);
+    if (!parts.length) return '';
+    const all = parts.flatMap(x => x.rows);
+    return groupH(n.group, gKey, all, all.length) + parts.map(x => x.html).join('');
   }).join('');
+}
+// v7.10.78: the keys a post's checklist has open — 'postId:kind:g:<group>' / 'postId:kind:s:<subId>'.
+// Nothing is open when a quote opens, so every category starts collapsed; reset beside pbDetailToggled.
+let pbChecklistOpen = new Set();
+function pbChecklistOpenFor(postId, kind) { const pre = postId + ':' + kind + ':'; return new Set([...pbChecklistOpen].filter(k => k.startsWith(pre)).map(k => k.slice(pre.length))); }
+function pbChecklistFold(postId, kind, key) {
+  const p = pbHeadings.flatMap(h => h.posts).find(x => +x.id === +postId);
+  if (p && p[PB_CHECKLIST_TABLES[kind].pending] != null) { showStatus('Confirm or cancel the reason first', 'warning'); return; }   // a reason row is open in this column
+  const k = postId + ':' + kind + ':' + key;
+  if (pbChecklistOpen.has(k)) pbChecklistOpen.delete(k); else pbChecklistOpen.add(k);
+  renderQuoteEditor();
 }
 // v7.9.74: the post row's Uniform dropdown lists its types under their subcategories (optgroups).
 function pbUniformOptions(types, selectedId) {
@@ -14316,7 +14345,7 @@ function pbChecklistCols(p) {
   const col = (title, items, set, kind) => { const ct = PB_CHECKLIST_TABLES[kind], imp = ev[ct.evalKey][p.id] || {}, off = p[ct.off] || {}; return '<div style="min-width:0;">' +
     '<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:var(--navy);border-bottom:2px solid var(--navy);padding-bottom:4px;margin-bottom:6px;">' + title + '</div>' +
     (items.length
-      ? '<div style="display:flex;flex-direction:column;gap:2px;">' + pbChecklistGrouped(kind, items, r => {
+      ? '<div style="display:flex;flex-direction:column;gap:2px;">' + pbChecklistGrouped(kind, items, (r => {
           const live = pbItemInWindow(r, asAt);
           const k = PB_ITEM_KINDS[kind];
           const cost = pbItemCurrentCost(allData[k.costTable], k.fk, r.id, asAt);
@@ -14329,7 +14358,7 @@ function pbChecklistCols(p) {
               (cost ? (kind === 'accessory' ? (() => { const q = pbAccQtyForPost(cost.cost_basis, p); return q + ' × ' + pbRand(pbAccMonthlyUnit(cost)) + ' = ' + pbRand(q * pbAccMonthlyUnit(cost)) + '/mo' + (cost.recovery === 'once_off' ? ' + ' + pbRand(q * (+cost.acquisition_cost || 0)) + ' once-off' : ''); })() : pbItemCostLabel(kind, cost)) : '') + '</span>' +
           '</label>' +
           (overridden ? '<div style="font-size:11px;color:#7A5B10;margin:-1px 0 2px 22px;">' + pbEsc(off[r.id]) + '</div>' : '') +
-          (p[ct.pending] === +r.id ? pbSupportReasonRow('pb-' + kind + 'ovr-' + p.id + '-' + r.id, 'pbChecklistOverrideConfirm(' + p.id + ',\'' + kind + '\',' + r.id + ')', 'pbChecklistOverrideCancel(' + p.id + ',\'' + kind + '\')') : ''); }) + '</div>'
+          (p[ct.pending] === +r.id ? pbSupportReasonRow('pb-' + kind + 'ovr-' + p.id + '-' + r.id, 'pbChecklistOverrideConfirm(' + p.id + ',\'' + kind + '\',' + r.id + ')', 'pbChecklistOverrideCancel(' + p.id + ',\'' + kind + '\')') : ''); }), { open: pbChecklistOpenFor(p.id, kind), toggle: key => 'pbChecklistFold(' + p.id + ',\'' + kind + '\',\'' + pbEsc(key).replace(/'/g, '\\\'') + '\')', ticked: r => set.has(+r.id) }) + '</div>'
       : '<div class="pb-placeholder-text">Nothing in the catalogue yet — add items under Admin → Proposal Builder → ' + PB_ITEM_KINDS[kind].where + '.</div>') +
     '</div>'; };
   const keep = (rows, set, kind) => { const off = p[PB_CHECKLIST_TABLES[kind].off] || {}; return (rows || []).filter(r => pbItemInWindow(r, asAt) || set.has(+r.id) || off[r.id] != null); };
@@ -18158,7 +18187,7 @@ async function loadProposalSandbox() {
   pbSandboxMode = true;
   const root = pbRoot();
   if (!root) return;
-  pbViewMode = 'list'; pbQ = null; pbHeadings = []; pbExpandedPosts = new Set(); pbDetailToggled = new Set(); pbPromptShown = {};
+  pbViewMode = 'list'; pbQ = null; pbHeadings = []; pbExpandedPosts = new Set(); pbDetailToggled = new Set(); pbChecklistOpen = new Set(); pbPromptShown = {};
   root.classList.remove('pb-fullscreen');
   root.innerHTML = '<p style="color:var(--text3);">Loading sandbox quotes…</p>';
   try {
