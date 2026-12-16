@@ -952,7 +952,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
     <button class="btn btn-primary" id="login-setpw-btn" style="display:none;width:100%;justify-content:center;padding:11px;" onclick="submitNewPassword()">Set Password</button>
     <div style="margin-top:8px;">
               <div class="env-label" style="font-size:13px;font-weight:800;letter-spacing:0.08em;color:var(--navy);"></div>
-              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.80 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
+              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.81 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
             </div>
     <!-- PWA install: hidden automatically when already running as the installed app -->
     <div id="pwa-install-wrap" style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px;">
@@ -992,7 +992,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
       </div>
       <div style="margin-top:8px;display:flex;flex-direction:column;gap:3px;align-items:flex-start;">
         <div class="env-label" style="font-size:10px;font-weight:800;letter-spacing:0.08em;color:rgba(255,255,255,0.7);"></div>
-        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.80 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
+        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.81 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
       </div>
     </div>
   </aside>
@@ -14391,9 +14391,9 @@ async function pbToggleChecklist(postId, kind, itemId, cb) {
     if (auto) {
       p[t.off] = p[t.off] || {};
       if (on) { await api(t.table, 'DELETE', null, where); delete p[t.off][+itemId]; p[t.set].delete(+itemId); }
-      else {   // v7.10.80: offer to untick the hand tick holding it, else the reason row with the reason it is held
+      else {   // v7.10.81: one list of everything that goes with it, else the reason row when a post condition holds it
         cb.checked = true;
-        await pbAutoUntick(p, ruleKind, String(itemId), 'input[onchange*="pbToggleChecklist(' + postId + ", '" + kind + "', " + itemId + ',"]', () => { p[t.pending] = +itemId; });
+        await pbUntickWithList(p, ruleKind, String(itemId), true, 'input[onchange*="pbToggleChecklist(' + postId + ", '" + kind + "', " + itemId + ',"]', () => { p[t.pending] = +itemId; });
         return;
       }
       renderQuoteEditor();
@@ -14407,6 +14407,8 @@ async function pbToggleChecklist(postId, kind, itemId, cb) {
     } else {
       const block = pbRuleRemovalBlock(p, ruleKind, String(itemId));
       if (block) { cb.checked = true; pbRowFlash(cb, block); return; }
+      // v7.10.81: a hand tick that drives a rule takes what it ticked with it — after one list
+      if (await pbUntickWithList(p, ruleKind, String(itemId), false)) return;
       await api(t.table, 'DELETE', null, where);
     }
     if (on) p[t.set].add(+itemId); else p[t.set].delete(+itemId);
@@ -17898,17 +17900,18 @@ async function pbStatAllowToggle(postId, allowanceId, isAuto, el) {
       if (block) { el.checked = true; pbRowFlash(el, block); return; }
     }
     if (!isAuto) {
+      const rSt = pbCurrentByCode(allData['quote_statutory_allowances'], pbQuoteAsAt()).find(x => +x.id === +allowanceId);
+      if (rSt && await pbUntickWithList(p, 'statutory', rSt.code, false)) return;   // v7.10.81
       if (saved) { await api('quote_post_statutory_allowances', 'DELETE', null, where); delete p.statAllow[+allowanceId]; }
       renderQuoteEditor();
       return;
     }
-    // Unticking an AUTO item needs a reason - never silently, and never via a native
-    // prompt() dialog (browsers quietly block those; the New-version button taught us).
-    // An inline reason row opens under the item instead — or, v7.10.80, when a plain hand tick
-    // is what holds it, the offer to untick both.
+    // Unticking an AUTO item: v7.10.81, one list of everything that goes with it (the hand ticks
+    // above it and what they tick), or — held by a post condition or the midnight rule — an inline
+    // reason row, never a native prompt() dialog (browsers quietly block those).
     {
       const rSt = pbCurrentByCode(allData['quote_statutory_allowances'], pbQuoteAsAt()).find(x => +x.id === +allowanceId);
-      await pbAutoUntick(p, 'statutory', rSt ? rSt.code : '', 'input[onchange*="pbStatAllowToggle(' + postId + ',' + allowanceId + ',"]', () => { p._statOvrPending = +allowanceId; });
+      await pbUntickWithList(p, 'statutory', rSt ? rSt.code : '', true, 'input[onchange*="pbStatAllowToggle(' + postId + ',' + allowanceId + ',"]', () => { p._statOvrPending = +allowanceId; });
     }
   } catch (e) {
     showStatus('Could not save the allowance: ' + e.message, 'error');
@@ -20485,13 +20488,9 @@ function pbRuleRemovalBlock(p, kind, code) {
   return null;
 }
 
-// ── Unticking something a rule holds (v7.10.80) ─────────────────────────────
-// Richard, 2026-12-16: "when i have ticked one that ticks another, and the relationship is both
-// ways, i cant untick". His hand tick of an allowance asked which firearm; the firearm then
-// IMPLIED that same allowance, so the hand tick read "auto" and unticking it only opened a reason
-// row, with no word of why. Now: pbImpliesHolders names the implies rules and triggers holding
-// an item; when every holder is itself a plain hand tick, unticking offers "Untick both" (the
-// holder goes, the item with it); otherwise the reason row opens WITH the reason it is held.
+// ── Unticking something a rule holds (v7.10.80, simplified v7.10.81) ─────────
+// pbImpliesHolders names the implies rules and triggers holding an item; pbFactIsHand / pbUntickHand
+// read and remove a hand tick. The untick itself is pbUntickWithList below.
 function pbImpliesHolders(p, kind, code) {
   const active = pbActiveAllowSet(p);
   const out = [];
@@ -20524,49 +20523,93 @@ async function pbUntickHand(p, m) {
   p[t.set].delete(+m.code);
   return true;
 }
-// The asks rule that joins (kind, code) to `m`: the item asks which of its targets, `m` among
-// them — or, both ways, the item is a target and `m` one of the triggers it asks about.
-function pbAskLinked(kind, code, m) {
-  const is = (x, k, c) => x.kind === k && String(x.code) === String(c);
-  return pbActiveRules('asks').find(rule => {
-    const { triggers, targets } = pbRuleParts(rule);
-    return (triggers.some(t => is(t, kind, code)) && targets.some(t => is(t, m.kind, m.code)))
-      || (rule.both_ways && targets.some(t => is(t, kind, code)) && triggers.some(t => is(t, m.kind, m.code)));
-  }) || null;
-}
-// The untick of an item that reads "auto". `openPending` marks the reason row open; `rowSel`
-// finds the item's checkbox again after the re-render so the explanation sits on its row.
-async function pbAutoUntick(p, kind, code, rowSel, openPending) {
-  const me = pbAllowLabelFor(kind, code);
-  const holders = pbImpliesHolders(p, kind, code);
-  // The circle: every holder is a plain hand tick that was (or could have been) the ANSWER to an
-  // asks question this very item opened — so unticking the item should take its answer with it.
-  const circle = holders.length > 0 && holders.every(h => h.trigger.kind !== 'post' && pbFactIsHand(p, h.trigger)
-    && !pbImpliesHolders(p, h.trigger.kind, h.trigger.code).length && pbAskLinked(kind, code, h.trigger));
-  if (circle) {
-    const names = [...new Set(holders.map(h => pbAllowLabelFor(h.trigger.kind, h.trigger.code)))];
-    const rules = [...new Set(holders.map(h => h.rule.name))];
-    const asks = [...new Set(holders.map(h => pbAskLinked(kind, code, h.trigger).name))];
-    const ok = await confirmDialog({
-      title: 'Untick ' + me + '?',
-      message: names.join(' and ') + (names.length > 1 ? ' were' : ' was') + ' ticked as the answer to "' + asks.join('", "') + '", and "' + rules.join('", "') + '" keeps ' + me + ' ticked while ' + (names.length > 1 ? 'they are' : 'it is') + ' on the post.\n\nUntick ' + (names.length > 1 ? 'them' : 'it') + ' as well? Otherwise everything stays as it is.',
-      confirmLabel: 'Untick ' + (names.length > 1 ? 'all' : 'both'), cancelLabel: 'Keep' });
-    if (ok) {
-      try { for (const h of holders) await pbUntickHand(p, h.trigger); await pbUntickHand(p, { kind, code }); }
-      catch (e) { showStatus('Could not save: ' + e.message, 'error'); }
-      _pbSupportEval = null;
-    }
-    renderQuoteEditor();
-    return;
+// ── One untick, one list (v7.10.81) ──────────────────────────────────────────
+// Richard, 2026-12-16: "we need to simplify … when i untick any of the auto items or the original,
+// the message should simply say that all the following items will also be removed." So: whether
+// the user unticks the hand tick that drives a rule (the original) or anything that rule ticked
+// from it, ONE dialog lists everything else that goes, and Remove all takes the hand ticks away —
+// the rest drops by itself. pbRemovalRoots walks from the item up through the implies rules
+// holding it to the hand ticks at the top (an item held by a post condition or the midnight rule
+// has no hand root and keeps its reason row); pbRemovalPlan then simulates those hand ticks gone
+// and reads what the fixpoint stops ticking.
+function pbRemovalRoots(p, m, seen, out) {
+  const key = m.kind + ':' + m.code;
+  if (seen.has(key)) return true;
+  seen.add(key);
+  if (pbFactIsHand(p, m)) out.push(m);
+  for (const h of pbImpliesHolders(p, m.kind, m.code)) {
+    if (h.trigger.kind === 'post') return false;
+    if (!pbRemovalRoots(p, h.trigger, seen, out)) return false;
   }
-  openPending();
+  return true;
+}
+function pbRemovalPlan(p, kind, code) {
+  const roots = [];
+  if (!pbRemovalRoots(p, { kind, code }, new Set(), roots) || !roots.length) return null;
+  _pbSupportEval = null;
+  const before = pbActiveAllowSet(p);
+  const snap = { statAllow: p.statAllow, accessories: p.accessories, training: p.training };
+  p.statAllow = Object.assign({}, snap.statAllow || {});
+  p.accessories = new Set(snap.accessories || []);
+  p.training = new Set(snap.training || []);
+  roots.forEach(m => {
+    if (m.kind === 'statutory') { const r = pbStatRowFor(m.code); if (r) delete p.statAllow[+r.id]; }
+    else if (m.kind === 'support') p.accessories.delete(+m.code);
+    else if (m.kind === 'training') p.training.delete(+m.code);
+  });
+  _pbSupportEval = null;
+  const after = pbActiveAllowSet(p);
+  p.statAllow = snap.statAllow; p.accessories = snap.accessories; p.training = snap.training;
+  _pbSupportEval = null;
+  const me = kind + ':' + code;
+  const gone = [...before].filter(k => !after.has(k) && k !== me && !k.startsWith('post:'))
+    .map(k => { const i = k.indexOf(':'); return { kind: k.slice(0, i), code: k.slice(i + 1) }; });
+  return { roots, gone };
+}
+// Everything other than the item itself that the plan removes, named once each.
+function pbRemovalOthers(plan, kind, code) {
+  const seen = new Set([kind + ':' + code]);
+  const out = [];
+  [...plan.roots, ...plan.gone].forEach(m => {
+    const k = m.kind + ':' + m.code;
+    if (seen.has(k)) return;
+    seen.add(k);
+    out.push(pbAllowLabelFor(m.kind, m.code));
+  });
+  return out;
+}
+// The untick of (kind, code) on a post — hand tick or auto alike. Returns true when it handled the
+// untick (removed, kept, or opened the reason row) and false when nothing else is affected and
+// the caller should simply delete the hand row as before.
+async function pbUntickWithList(p, kind, code, isAuto, rowSel, openPending) {
+  const me = pbAllowLabelFor(kind, code);
+  const plan = pbRemovalPlan(p, kind, code);
+  if (!plan) {
+    if (!isAuto) return false;
+    // Held by a post condition or the midnight rule: nothing to untick above it, so the reason row.
+    openPending();
+    renderQuoteEditor();
+    const h = pbImpliesHolders(p, kind, code)[0];
+    const why = h
+      ? '"' + h.rule.name + '" ticks ' + me + ' while ' + pbAllowLabelFor(h.trigger.kind, h.trigger.code) + (h.trigger.kind === 'post' ? '' : ' is active') + ' — give a reason to switch it off here.'
+      : me + ' ticks itself because this post has a shift crossing midnight — give a reason to switch it off.';
+    const el = rowSel ? document.querySelector(rowSel) : null;
+    if (el) pbRowFlash(el, why); else showStatus(why, 'error');
+    return true;
+  }
+  const others = pbRemovalOthers(plan, kind, code);
+  if (!others.length && !isAuto) return false;
+  const ok = !others.length || await confirmDialog({
+    title: 'Untick ' + me + '?',
+    message: 'The following items will also be removed:\n\n' + others.map(n => '•  ' + n).join('\n'),
+    confirmLabel: 'Remove all', cancelLabel: 'Keep', danger: true });
+  if (ok) {
+    try { for (const m of plan.roots) await pbUntickHand(p, m); }
+    catch (e) { showStatus('Could not save: ' + e.message, 'error'); }
+    _pbSupportEval = null;
+  }
   renderQuoteEditor();
-  const h = holders[0];
-  const why = h
-    ? '"' + h.rule.name + '" ticks ' + me + ' while ' + pbAllowLabelFor(h.trigger.kind, h.trigger.code) + (h.trigger.kind === 'post' ? '' : ' is active') + ' — untick that first, or give a reason to switch it off here.'
-    : me + ' ticks itself because this post has a shift crossing midnight — give a reason to switch it off.';
-  const el = rowSel ? document.querySelector(rowSel) : null;
-  if (el) pbRowFlash(el, why); else showStatus(why, 'error');
+  return true;
 }
 
 // ── Asks rules (v7.10.79) ─────────────────────────────────────────────────────
