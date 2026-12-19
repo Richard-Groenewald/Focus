@@ -1018,7 +1018,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
     <button class="btn btn-primary" id="login-setpw-btn" style="display:none;width:100%;justify-content:center;padding:11px;" onclick="submitNewPassword()">Set Password</button>
     <div style="margin-top:8px;">
               <div class="env-label" style="font-size:13px;font-weight:800;letter-spacing:0.08em;color:var(--navy);"></div>
-              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.92 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
+              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.93 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
             </div>
     <!-- PWA install: hidden automatically when already running as the installed app -->
     <div id="pwa-install-wrap" style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px;">
@@ -1058,7 +1058,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
       </div>
       <div style="margin-top:8px;display:flex;flex-direction:column;gap:3px;align-items:flex-start;">
         <div class="env-label" style="font-size:10px;font-weight:800;letter-spacing:0.08em;color:rgba(255,255,255,0.7);"></div>
-        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.92 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
+        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.93 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
       </div>
     </div>
   </aside>
@@ -18602,9 +18602,9 @@ function pgEdRender() {
       '<input class="form-control" id="pg-ed-find" placeholder="Find…" onkeydown="if (event.key === \'Enter\') { event.preventDefault(); pgEdFind(event.shiftKey ? -1 : 1); } else if (event.key === \'Escape\') { event.preventDefault(); pgEditorClose(); }">' + tb('pgEdFind(1)', '▸', 'Next (Enter in the box; Shift+Enter back)') +
     '</div>' +
     '<div class="pg-ed-actions"><span id="pg-ed-state" class="pg-muted"></span><button class="btn btn-primary" id="pg-ed-save" onclick="pgEditorSave()" title="Keep this file on the draft (Ctrl+S)">Save to draft</button>' +
-      '<button class="btn btn-secondary" onclick="pgEditorSave(true)" title="Download the file as it stands here">Download</button><button class="btn btn-ghost" onclick="pgEditorClose()" title="Close (Esc)">Close</button></div></div>' +
+      '<button class="btn btn-secondary" onclick="pgEditorSave(true)" title="Download the file as it stands here">Download</button><button class="btn btn-secondary" id="pg-ed-close" onclick="pgEditorClose()" title="Close the editor (Esc)">✕ Close</button></div></div>' +
     '<div class="pg-ed-page-wrap"><div class="pg-ed-page" id="pg-ed-body" style="' + (E.rx ? E.rx.page.widthCss + E.rx.page.css : '') + '"></div></div>';
-  pgEdPaintBody(); pgEdPaintState();
+  pgEdPaintBody(); pgEdPaintState(); pgEdDocKeyOn();
   const lo = rg ? rg.from : 0, hi = rg ? rg.to : E.model.blocks.length;
   let first = -1; for (let i = lo; i < hi; i++) if (E.model.blocks[i].kind === 'p' && !E.model.blocks[i].locked) { first = i; break; }
   if (first >= 0) { E.cur = first; const d = pgEdDiv(first); if (d) { d.scrollIntoView({ block: 'start' }); pgEdFocus(first); } }
@@ -18705,13 +18705,25 @@ async function pgEditorSave(download) {
     E.savedAt = new Date().toTimeString().slice(0, 5);
     showStatus('Saved to draft v' + d.version + ' — Issue numbers this file as it is' + (left.length ? ' · ' + left.length + ' placeholder' + (left.length > 1 ? 's' : '') + ' left as typed' : ''), left.length ? 'error' : 'success');
   } catch (e) { showStatus('Could not save the file: ' + e.message, 'error'); }
-  finally { E.saving = false; pgEdPaintState(); }
+  finally { E.saving = false; pgEdPaintState(); if (E.cur >= 0) { const d = pgEdDiv(E.cur); if (d && document.getElementById('pg-editor')) d.focus(); } }
 }
+// v7.10.93: Esc and Ctrl+S work wherever the focus is while the editor is open (after a toolbar click the
+// focus sits on the button or the body, where the paragraph handler never hears the key); a dialog on top
+// keeps its own Escape, and a key the paragraph handler already took is not taken twice.
+function pgEdDocKey(e) {
+  const E = _pgEd; if (!E || !document.getElementById('pg-editor') || e.defaultPrevented) return;
+  if ([...document.querySelectorAll('.modal-overlay')].some(o => getComputedStyle(o).display !== 'none')) return;   // a dialog on top (the static #rsg-modal is always in the DOM, hidden)
+  if (e.key === 'Escape') { const f = document.getElementById('pg-ed-find'); if (f && document.activeElement === f) return; e.preventDefault(); pgEditorClose(); return; }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); pgEditorSave(); }
+}
+function pgEdDocKeyOn() { if (!window._pgEdDocKeyOn) { document.addEventListener('keydown', pgEdDocKey); window._pgEdDocKeyOn = true; } }
+function pgEdDocKeyOff() { document.removeEventListener('keydown', pgEdDocKey); window._pgEdDocKeyOn = false; }
 async function pgEditorClose(force) {
   const E = _pgEd; if (!E) return;
   pgEdCommitAll();
   if (E.dirty && !force && !await confirmDialog({ title: 'Close without saving', message: 'The changes made here are not saved to the draft. Close anyway?', confirmLabel: 'Close', danger: true })) return;
   const r = document.getElementById('pg-editor'); if (r) r.remove();
+  pgEdDocKeyOff();
   const st = E.st; _pgEd = null;
   if (pgState === st && pbQ === E.q) renderQuoteEditor();   // the edited-file box and the Issue button follow the save
 }
