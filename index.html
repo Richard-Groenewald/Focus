@@ -756,7 +756,8 @@ body:has(#env-bar) .pg-ed-bar { padding-top:26px; }   /* clear the DEV stripe's 
 .pg-rx-frame { display:inline-block; position:relative; border:1px dashed #9CA3AF; background:repeating-linear-gradient(45deg,#F3F4F6,#F3F4F6 6px,#E5E7EB 6px,#E5E7EB 12px); box-sizing:border-box; vertical-align:top; min-height:18px; }
 .pg-rx-frame-lab { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); font:10px Arial; color:#4B5563; background:#fff; border:1px solid #C7CDD6; border-radius:10px; padding:1px 7px; white-space:nowrap; max-width:95%; overflow:hidden; text-overflow:ellipsis; }
 .pg-rx-link { color:inherit; text-decoration:inherit; }
-.pg-rx-row .pg-ed-dot { text-align:left; padding-top:0; color:inherit; white-space:pre; overflow:hidden; }
+.pg-rx-row { align-items:baseline; }
+.pg-rx-row .pg-ed-dot { text-align:left; padding-top:0; color:inherit; white-space:pre; overflow:visible; }
 .pg-ed-page img.pg-rx-img { display:block; }
 .pg-rx-anc::after { content:''; display:block; clear:both; }
 .pg-ed-page.pg-ro .pg-ed-p[data-key] { cursor:pointer; position:relative; }
@@ -17489,25 +17490,28 @@ function pgRxRPrOwnCss(rPr, theme, noBIU) {
   return css;
 }
 // ── numbering.xml → the labels a list paragraph carries ──
+function pgRxNumLevels(xml) {   // the <w:lvl> blocks of an abstract definition or of a lvlOverride → { ilvl: level }
+  const lv = {}; const lre = /<w:lvl\b([^>]*)>([\s\S]*?)<\/w:lvl>/g; let l;
+  while ((l = lre.exec(xml || ''))) {
+    const il = (/w:ilvl="(\d+)"/.exec(l[1]) || [])[1]; if (il == null) continue;
+    const fmt = pgRxTag(l[2], 'numFmt'), txt = pgRxTag(l[2], 'lvlText'), st = pgRxTag(l[2], 'start'), ind = pgRxTag(l[2], 'ind'), suff = pgRxTag(l[2], 'suff');
+    const rp = /<w:rPr>[\s\S]*?<\/w:rPr>/.exec(l[2]);
+    lv[il] = { fmt: fmt ? fmt.val : 'decimal', text: txt ? txt.val : '', start: st && st.val != null ? +st.val : 1, left: ind ? +(ind.left || ind.start || 0) : null, hanging: ind ? +(ind.hanging || 0) : null, rPr: rp ? rp[0] : '', suff: suff && suff.val ? suff.val : 'tab' };
+  }
+  return lv;
+}
 function pgRxNumbering(xml) {
   const out = { abs: {}, nums: {} }; if (!xml) return out;
   const are = /<w:abstractNum\b([^>]*)>([\s\S]*?)<\/w:abstractNum>/g; let m;
   while ((m = are.exec(xml))) {
     const id = (/w:abstractNumId="([^"]+)"/.exec(m[1]) || [])[1]; if (id == null) continue;
-    const lv = {}; const lre = /<w:lvl\b([^>]*)>([\s\S]*?)<\/w:lvl>/g; let l;
-    while ((l = lre.exec(m[2]))) {
-      const il = (/w:ilvl="(\d+)"/.exec(l[1]) || [])[1]; if (il == null) continue;
-      const fmt = pgRxTag(l[2], 'numFmt'), txt = pgRxTag(l[2], 'lvlText'), st = pgRxTag(l[2], 'start'), ind = pgRxTag(l[2], 'ind');
-      const rp = /<w:rPr>[\s\S]*?<\/w:rPr>/.exec(l[2]);
-      lv[il] = { fmt: fmt ? fmt.val : 'decimal', text: txt ? txt.val : '', start: st && st.val != null ? +st.val : 1, left: ind ? +(ind.left || ind.start || 0) : null, hanging: ind ? +(ind.hanging || 0) : null, rPr: rp ? rp[0] : '' };
-    }
-    out.abs[id] = lv;
+    out.abs[id] = pgRxNumLevels(m[2]);
   }
   const nre = /<w:num\b([^>]*)>([\s\S]*?)<\/w:num>/g;
   while ((m = nre.exec(xml))) {
     const id = (/w:numId="([^"]+)"/.exec(m[1]) || [])[1], abs = (/<w:abstractNumId w:val="([^"]+)"/.exec(m[2]) || [])[1]; if (id == null) continue;
     const ov = {}; const ore = /<w:lvlOverride\b([^>]*)>([\s\S]*?)<\/w:lvlOverride>/g; let o;
-    while ((o = ore.exec(m[2]))) { const il = (/w:ilvl="(\d+)"/.exec(o[1]) || [])[1]; const so = pgRxTag(o[2], 'startOverride'); if (il != null) ov[il] = { start: so && so.val != null ? +so.val : null }; }
+    while ((o = ore.exec(m[2]))) { const il = (/w:ilvl="(\d+)"/.exec(o[1]) || [])[1]; const so = pgRxTag(o[2], 'startOverride'); if (il != null) { const full = pgRxNumLevels(o[2]); ov[il] = { start: so && so.val != null ? +so.val : null, lvl: full[il] || null }; } }   // v7.10.92: a full <w:lvl> inside the override replaces the abstract level (Richard's template redefines every heading level there)
     out.nums[id] = { abs, ov };
   }
   return out;
@@ -17534,15 +17538,16 @@ function pgRxBulletChar(t) {
 function pgRxNumLabel(ctx, numId, ilvl) {
   const N = ctx.num, num = N.nums[numId]; if (!num) return null;
   const abs = N.abs[num.abs]; if (!abs) return null;
-  const lv = abs[ilvl] || abs[0]; if (!lv) return null;
+  const lvAt = k => (num.ov[k] && num.ov[k].lvl) || abs[k];
+  const lv = lvAt(ilvl) || lvAt(0); if (!lv) return null;
   const hasOv = Object.keys(num.ov).length > 0, key = hasOv ? 'n' + numId : 'a' + num.abs;
   const C = ctx.counters[key] || (ctx.counters[key] = {});
-  if (lv.fmt === 'bullet') return { text: pgRxBulletChar(lv.text), left: lv.left, hanging: lv.hanging, rPr: lv.rPr, bullet: true };
+  if (lv.fmt === 'bullet') return { text: pgRxBulletChar(lv.text), left: lv.left, hanging: lv.hanging, rPr: lv.rPr, bullet: true, suff: lv.suff };
   for (let k = ilvl + 1; k < 9; k++) delete C[k];
   if (C[ilvl] == null) { const so = hasOv && num.ov[ilvl] && num.ov[ilvl].start != null && !ctx.numSeen[key + ':' + ilvl] ? num.ov[ilvl].start : lv.start; ctx.numSeen[key + ':' + ilvl] = 1; C[ilvl] = so; } else C[ilvl]++;
-  for (let k = 0; k < ilvl; k++) if (C[k] == null) C[k] = (abs[k] ? abs[k].start : 1);
-  const text = (lv.text || '%' + (ilvl + 1) + '.').replace(/%(\d)/g, (m, d) => { const l = +d - 1, f = abs[l] ? abs[l].fmt : 'decimal'; return pgRxFmt(C[l] != null ? C[l] : 1, f); });
-  return { text, left: lv.left, hanging: lv.hanging, rPr: lv.rPr, bullet: false };
+  for (let k = 0; k < ilvl; k++) if (C[k] == null) C[k] = (lvAt(k) ? lvAt(k).start : 1);
+  const text = (lv.text || '%' + (ilvl + 1) + '.').replace(/%(\d)/g, (m, d) => { const l = +d - 1, f = lvAt(l) ? lvAt(l).fmt : 'decimal'; return pgRxFmt(C[l] != null ? C[l] : 1, f); });
+  return { text, left: lv.left, hanging: lv.hanging, rPr: lv.rPr, bullet: false, suff: lv.suff };
 }
 // ── Paragraph properties (a pPr fragment, its OWN settings) ──
 function pgRxPPrProps(pPr) {
@@ -17560,7 +17565,7 @@ function pgRxPPrProps(pPr) {
   const np = /<w:numPr>([\s\S]*?)<\/w:numPr>/.exec(own);
   if (np) { const ni = pgRxTag(np[1], 'numId'), il = pgRxTag(np[1], 'ilvl'); if (ni) P.numId = ni.val; if (il) P.ilvl = +il.val; else if (ni) P.ilvl = 0; }   // a numPr with only ilvl (Heading 2 based on Heading 1) keeps the inherited numId
   const shd = pgRxTag(own, 'shd'); if (shd) P.shd = shd;
-  if (/<w:pageBreakBefore\b(?![^>]*w:val="(?:0|false)")/.test(own)) P.pbb = true;
+  const pbb = pgRxTag(own, 'pageBreakBefore'); if (pbb) P.pbb = pbb.val == null || pgRxOn(pbb.val);   // v7.10.92: w:val="0" switches an inherited one off
   const bd = /<w:pBdr>([\s\S]*?)<\/w:pBdr>/.exec(own); if (bd) P.pBdr = bd[1];
   if (/<w:keepNext\b/.test(own)) P.keepNext = true;
   return P;
@@ -17603,10 +17608,25 @@ function pgRxParaCss(P, mode, theme) {
     if (P.before != null) css += 'margin-top:' + (P.before / 20) + 'pt;';
     if (P.after != null) css += 'margin-bottom:' + (P.after / 20) + 'pt;';
   }
-  if (P.line != null && P.line > 0) css += 'line-height:' + (P.lineRule === 'auto' || !P.lineRule ? Math.max(0.9, P.line / 240).toFixed(2) : (P.line / 20) + 'pt') + ';';
+  if (P.line != null && P.line > 0) css += 'line-height:' + (P.lineRule === 'auto' || !P.lineRule ? Math.max(1, P.line / 240 * 1.15).toFixed(2) : (P.line / 20) + 'pt') + ';';   // v7.10.92: Word's "single" is the font's own height (~1.15 em), not 1.0
   if (P.shd) { const c = pgRxColorOf(P.shd, theme, 'fill'); if (c) css += 'background:#' + c + ';'; }
   if (P.pBdr) { ['top', 'bottom', 'left', 'right'].forEach(e => { const a = pgRxTag(P.pBdr, e); if (a) { const b = pgRxBorderCss(a, theme); if (b !== 'none') css += 'border-' + e + ':' + b + ';padding-' + e + ':' + ((+a.space || 1)) + 'pt;'; } }); }
   return css;
+}
+// The width of a list label's box, in points: Word puts the text at the hanging indent, or — when the label is wider than that —
+// at the next default tab stop (every 720 twips from the margin); suff 'space' adds one space, 'nothing' nothing (v7.10.92).
+function pgRxLabelWidth(lbl, P, css) {
+  const hang = (+P.hanging || 0) || 360, left = +P.left || 0, startTw = left - hang;
+  const szM = /font-size:([\d.]+)pt/g; let sz = 11, m; while ((m = szM.exec(css || ''))) sz = +m[1];
+  const bold = /font-weight:bold/.test(css || '') && !/font-weight:normal(?![\s\S]*font-weight:bold)/.test(css || '');
+  const wOf = ch => /[ |.,:;'!il]/.test(ch) ? 0.28 : /[()\[\]\-]/.test(ch) ? 0.34 : /\d/.test(ch) ? 0.56 : /[A-Z]/.test(ch) ? 0.68 : 0.56;   // rough per-glyph widths in ems
+  const est = (lbl.text || '').replace(/\s+$/, '').split('').reduce((t, ch) => t + wOf(ch) * sz * (bold ? 1.08 : 1), 0) + 1;
+  if (lbl.suff === 'nothing') return Math.max(est, 1);
+  if (lbl.suff === 'space') return est + sz * 0.3;
+  const hangPt = hang / 20;
+  if (est <= hangPt) return hangPt;
+  const stop = Math.ceil((startTw / 20 + est) / 36) * 36 - startTw / 20;   // the next default tab stop
+  return Math.max(stop, est);
 }
 function pgRxRowCss(P) {   // the flex row round a numbered paragraph carries its indent and vertical spacing
   const left = +P.left || 0, hang = +P.hanging || 0; let css = '';
@@ -17629,7 +17649,7 @@ function pgRxCtx(docx, styles) {
   return { S: styles, theme: styles.theme || pgRxTheme(aux.theme), num: pgRxNumbering(aux.numbering), rels: aux.rels || [], dir: aux.dir || 'word/', ns: pgRxNs(docx.parts['word/document.xml']),
     parser: new DOMParser(), page: pgRxPage(docx.parts['word/document.xml']), counters: {}, numSeen: {}, fld: 0, brk: false, docx };
 }
-function pgRxReset(ctx) { ctx.counters = {}; ctx.numSeen = {}; ctx.fld = 0; ctx.brk = false; }
+function pgRxReset(ctx) { ctx.counters = {}; ctx.numSeen = {}; ctx.fld = 0; ctx.brk = false; ctx.afterEdge = false; }
 function pgRxParse(xml, ctx) {
   const doc = ctx.parser.parseFromString('<pgrx' + ctx.ns + '>' + xml + '</pgrx>', 'application/xml');
   if (!doc.documentElement || doc.getElementsByTagName('parsererror').length) return null;
@@ -17659,7 +17679,8 @@ function pgRxParaHtml(p, ctx, o) {
   o = o || {};
   const pPrEl = pgRxKid(p, 'w:pPr'), pPr = pPrEl ? pgRxSer(pPrEl) : '', S = ctx.S;
   const styleId = (pgRxTag(pPr, 'pStyle') || {}).val || '';
-  if (!o.cell && pgRxBareBreak(p, pPrEl)) { const sect = pgRxKid(pPrEl, 'w:sectPr'), ty = sect && pgRxKid(sect, 'w:type'); return (ty && pgRxAttr(ty, 'w:val') === 'continuous') ? '' : pgRxEdge(); }
+  const wasEdge = !!ctx.afterEdge; if (!o.cell) ctx.afterEdge = false;
+  if (!o.cell && pgRxBareBreak(p, pPrEl)) { const sect = pgRxKid(pPrEl, 'w:sectPr'), ty = sect && pgRxKid(sect, 'w:type'); if (ty && pgRxAttr(ty, 'w:val') === 'continuous') { ctx.afterEdge = wasEdge; return ''; } ctx.afterEdge = true; return wasEdge ? '' : pgRxEdge(); }
   const { P, lbl } = pgRxResolve(ctx, S, styleId, pPr, o.tbl);
   ctx.fld = 0; ctx.brk = false;
   const inner = pgRxInlineHtml(p, ctx);
@@ -17667,15 +17688,15 @@ function pgRxParaHtml(p, ctx, o) {
   const attrs = o.attrs || '';
   let html;
   if (lbl) {
-    const hang = (+P.hanging || 0) || 360;
-    const dotCss = 'width:' + (hang / 20) + 'pt;flex:0 0 ' + (hang / 20) + 'pt;' + S.cssForIn(styleId || S.normal, o.tbl || null) + pgRxRPrOwnCss(lbl.rPr, ctx.theme);
+    const labCss = S.cssForIn(styleId || S.normal, o.tbl || null) + pgRxRPrOwnCss(lbl.rPr, ctx.theme), w = pgRxLabelWidth(lbl, P, labCss);
+    const dotCss = 'width:' + w.toFixed(1) + 'pt;flex:0 0 ' + w.toFixed(1) + 'pt;' + labCss;
     const rowCss = S.cssForIn(styleId || S.normal, o.tbl || null) + pgRxParaCss(P, 'row', ctx.theme) + (P.right ? 'margin-right:' + (P.right / 20) + 'pt;' : '');
     html = '<div class="pg-ed-row pg-rx-row" style="' + pgRxRowCss(P) + '"><span class="pg-ed-dot" style="' + dotCss + '">' + pbEsc(lbl.text) + '</span><div class="pg-ed-p"' + attrs + ' style="' + rowCss + '">' + (inner || '&nbsp;') + '</div></div>';
   } else html = '<div class="pg-ed-p"' + attrs + ' style="' + css + '">' + (inner || '&nbsp;') + '</div>';
   if (!o.cell) {
-    if (P.pbb) html = pgRxEdge() + html;
+    if (P.pbb && !wasEdge) html = pgRxEdge() + html;   // v7.10.92: a page already begun by a section break is not begun again
     const sect = pPrEl && pgRxKid(pPrEl, 'w:sectPr'); const ty = sect && pgRxKid(sect, 'w:type');
-    if ((sect && !(ty && pgRxAttr(ty, 'w:val') === 'continuous')) || ctx.brk) html += pgRxEdge();
+    if ((sect && !(ty && pgRxAttr(ty, 'w:val') === 'continuous')) || ctx.brk) { html += pgRxEdge(); ctx.afterEdge = true; }
   }
   return html;
 }
@@ -17919,11 +17940,11 @@ function pgRxBlockHtml(b, i, ro) {
   if (b.hidden) return '';
   const ctx = ro.rx;
   if (b.kind === 'notice') return '<div class="pg-ed-lock pg-ed-notice" data-i="' + i + '"><span class="pg-ed-tag">Red DRAFT page · removed when the proposal is issued</span>' + pbEsc(b.text.slice(0, 240)) + '</div>';
-  if (b.kind === 'pagebreak') return '<div data-i="' + i + '">' + pgRxEdge() + '</div>';
+  if (b.kind === 'pagebreak') { if (ctx) { if (ctx.afterEdge) return '<div data-i="' + i + '"></div>'; ctx.afterEdge = true; } return '<div data-i="' + i + '">' + pgRxEdge() + '</div>'; }
   const xml = b.kind === 'tbl' || b.locked ? b.xml : (b.orig || b.xml);
   const root = ctx ? pgRxParse(xml, ctx) : null;
   if (!root) return pgEdBlockPlainHtml(b, i, ro);
-  if (b.kind === 'tbl') { const t = root.firstElementChild; return '<div class="pg-rx-tblwrap" data-i="' + i + '">' + (t ? pgRxTableHtml(t, ctx) : '') + '</div>'; }
+  if (b.kind === 'tbl') { const t = root.firstElementChild; ctx.afterEdge = false; return '<div class="pg-rx-tblwrap" data-i="' + i + '">' + (t ? pgRxTableHtml(t, ctx) : '') + '</div>'; }
   const styleId = b.styleId || pgDocxParaStyle(b.xml || b.orig || '');
   const key = ro.h1.has(styleId) ? ro.keyOf(i) : null;
   const p = pgRxKid(root, 'w:p');
@@ -18270,7 +18291,7 @@ function pgEdStyles(stylesXml, theme) {   // v7.10.91: `theme` (pgRxTheme) resol
   // The chain of a style, root first (basedOn resolved, 12 deep at most).
   const chainOf = id => { const out = []; let cur = byId[id], n = 0; while (cur && n++ < 12) { out.unshift(cur); cur = byId[cur.based]; } return out; };
   const own = {}, ownCss = id => { if (own[id] === undefined) own[id] = chainOf(id).map(x => pgRxRPrOwnCss(x.rPr, theme)).join(''); return own[id]; };
-  const css = {}, defCss = pgRxRPrOwnCss(defaults, theme);
+  const css = {}, defCss = pgRxRPrOwnCss(defaults, theme) + (/<w:sz\b/.test(defaults) ? '' : 'font-size:10pt;');   // v7.10.92: Word's default size when the file sets none
   const cssForIn = (id, tbl) => { const k = (tbl || '') + '|' + id; if (css[k] === undefined) css[k] = defCss + (tbl ? ownCss(tbl) : '') + ownCss(id); return css[k]; };
   const cssFor = id => cssForIn(id, null);
   const props = {}, defProps = pgRxPPrProps(defPPr);
@@ -18422,7 +18443,7 @@ function pgEdBlockHtml(b, i, ro) {   // ro = { styles, h1, keyOf, rx } → the r
   const S = E.styles, info = rx ? pgRxResolve(rx, S, b.styleId, b.pPr) : null, P = info ? info.P : {}, lbl = info ? info.lbl : null;
   const css = S.cssFor(b.styleId || S.normal) + (info ? pgRxParaCss(P, lbl ? 'row' : 'editor', rx.theme) : '');
   const p = '<div class="pg-ed-p" contenteditable="true" spellcheck="false" data-i="' + i + '" style="' + css + '" onfocus="pgEdFocus(' + i + ')" oninput="pgEdInput(' + i + ')" onkeydown="pgEdKey(event, ' + i + ')" onpaste="pgEdPaste(event)">' + (b.html != null ? b.html : pgEdRunsHtml(b)) + '</div>';
-  if (lbl) { const hang = (+P.hanging || 0) || 360; return '<div class="pg-ed-row pg-rx-row" style="' + pgRxRowCss(P) + '"><span class="pg-ed-dot" style="width:' + (hang / 20) + 'pt;flex:0 0 ' + (hang / 20) + 'pt;' + pgRxRPrOwnCss(lbl.rPr, rx.theme) + '">' + pbEsc(lbl.text) + '</span>' + p + '</div>'; }
+  if (lbl) { const labCss = S.cssFor(b.styleId || S.normal) + pgRxRPrOwnCss(lbl.rPr, rx.theme), w = pgRxLabelWidth(lbl, P, labCss); return '<div class="pg-ed-row pg-rx-row" style="' + pgRxRowCss(P) + '"><span class="pg-ed-dot" style="width:' + w.toFixed(1) + 'pt;flex:0 0 ' + w.toFixed(1) + 'pt;' + pgRxRPrOwnCss(lbl.rPr, rx.theme) + '">' + pbEsc(lbl.text) + '</span>' + p + '</div>'; }
   return pgEdIsBullet(b) ? '<div class="pg-ed-row"><span class="pg-ed-dot">•</span>' + p + '</div>' : p;
 }
 // The text-only drawing of a block (v7.10.90), kept for a block the XML parser cannot read.
