@@ -18265,7 +18265,17 @@ async function pgOpenTemplateDocx(id) {
 // the contents table, links, content controls, tracked changes, notes — is LOCKED and written back byte
 // for byte. Save rebuilds document.xml from the blocks (a paragraph never touched is its original XML) and
 // keeps the file on the draft exactly as "Replace with my edited file" does, so Issue stamps it.
-let _pgEd = null;   // { q, st, tpl, ed, docx, name, fingerprint, validUntil, styles, model, dirty, undo, redo, cur }
+// v7.10.94: a global with a setter, so the moment the state is dropped while a page is still on screen
+// is recorded (Richard, 2026-12-19: every button dead on a first open, Close resolving at once, a reopen fine —
+// the symptom of _pgEd null under a live #pg-editor). Read _pgEdTrace in the console after it happens.
+let _pgEdVal = null; var _pgEdTrace = [];
+Object.defineProperty(globalThis, '_pgEd', { configurable: true, get() { return _pgEdVal; }, set(v) {
+  const root = document.getElementById('pg-editor');
+  _pgEdTrace.push({ at: new Date().toISOString(), to: v ? 'state' : 'null', root: !!root, stack: String(new Error().stack || '').split('\n').slice(2, 7).join(' | ') });
+  if (_pgEdTrace.length > 20) _pgEdTrace.shift();
+  if (!v && root) console.warn('Proposal editor: state dropped while the page is on screen', _pgEdTrace[_pgEdTrace.length - 1]);
+  _pgEdVal = v;
+} });   // { q, st, tpl, ed, docx, name, fingerprint, validUntil, styles, model, dirty, undo, redo, cur }
 const PG_ED_RUN_TOKENS = /<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>|<w:t\/>|<w:tab\/>|<w:br\/>|<w:br\s+w:type="textWrapping"\s*\/>|<w:lastRenderedPageBreak\/>|<w:noBreakHyphen\/>|<w:softHyphen\/>|\s+/g;
 // styles.xml → the paragraph styles the toolbar offers and a CSS line per style (size, weight, slant, colour, font).
 function pgEdStyles(stylesXml, theme) {   // v7.10.91: `theme` (pgRxTheme) resolves theme fonts and colours; pPr / tblPr / tcPr kept per style
@@ -18721,7 +18731,7 @@ function pgEdDocKeyOn() { if (!window._pgEdDocKeyOn) { document.addEventListener
 function pgEdDocKeyOff() { document.removeEventListener('keydown', pgEdDocKey); window._pgEdDocKeyOn = false; }
 async function pgEditorClose(force) {
   const E = _pgEd;
-  if (!E) { const r = document.getElementById('pg-editor'); if (r) r.remove(); pgEdDocKeyOff(); if (r) renderQuoteEditor(); return; }   // v7.10.94: a page left behind without its state still closes
+  if (!E) { const r = document.getElementById('pg-editor'); if (r) { r.remove(); showStatus('The editor had lost its state — closed without saving. Open it again from the section row.', 'error'); } pgEdDocKeyOff(); if (r) renderQuoteEditor(); return; }   // v7.10.94: a page left behind without its state still closes
   pgEdCommitAll();
   if (E.dirty && !force && !await confirmDialog({ title: 'Close without saving', message: 'The changes made here are not saved to the draft. Close anyway?', confirmLabel: 'Close', danger: true })) return;
   const r = document.getElementById('pg-editor'); if (r) r.remove();
