@@ -1023,7 +1023,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
     <button class="btn btn-primary" id="login-setpw-btn" style="display:none;width:100%;justify-content:center;padding:11px;" onclick="submitNewPassword()">Set Password</button>
     <div style="margin-top:8px;">
               <div class="env-label" style="font-size:13px;font-weight:800;letter-spacing:0.08em;color:var(--navy);"></div>
-              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.98 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
+              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.99 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
             </div>
     <!-- PWA install: hidden automatically when already running as the installed app -->
     <div id="pwa-install-wrap" style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px;">
@@ -1063,7 +1063,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
       </div>
       <div style="margin-top:8px;display:flex;flex-direction:column;gap:3px;align-items:flex-start;">
         <div class="env-label" style="font-size:10px;font-weight:800;letter-spacing:0.08em;color:rgba(255,255,255,0.7);"></div>
-        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.98 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
+        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.99 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
       </div>
     </div>
   </aside>
@@ -12253,7 +12253,8 @@ async function createNewQuote() {
   if (!oppData || !oppData.id) return;
   const name = await promptDialog({title:'New quote', message:'Contract name for the new quote?', confirmLabel:'Create'});
   if (!name) return;
-  const months = await pgDefaultDurationFor(dealRevenueType(oppData) || null);   // v7.10.85: the deal's default template says
+  let months = await pgDefaultDurationFor(dealRevenueType(oppData) || null);   // v7.10.85: the deal's default template says
+  if (dealRevenueType(oppData) === 'project') { const d = await pbDealDurationLoad(oppData.id); months = (d.plan && d.plan.months) || (d.stream && d.stream.months) || months; }   // v7.10.99
   const sub = oppData.service_sub_id ? (allData['service_sub_all'] || allData['service_sub'] || []).find(r => +r.id === +oppData.service_sub_id) : null;   // v7.10.98
   const payload = { deal_id: oppData.id, contract_name: name, contract_start_date: new Date().toISOString().slice(0,10), contract_duration_months: months, quote_date: new Date().toISOString().slice(0,10), shifts_per_day: 2, margin_pct: rsgDefaultMargin(sub), status: 'draft', version: 1,
     service_sub_id: oppData.service_sub_id || null, expected_order_date: oppData.order_date || null };
@@ -12358,7 +12359,7 @@ async function openQuote(id) {
     allData['quote_grades'] = grades;
     allData['quote_areas'] = areas;
     await pbQuoteAreaEnsure();   // v7.10.40: a quote without an area takes the site's, else Area 1
-    await lkP; await Promise.all([pbQuoteTypeEnsure(), pbQuoteDealSiteLoad()]);   // v7.10.98: a deal's quote takes the deal's service type; its site for Basic info
+    await lkP; await Promise.all([pbQuoteTypeEnsure(), pbQuoteDealSiteLoad()]); await pbQuoteDurationEnsure();   // v7.10.99: a project quote follows the deal's plan   // v7.10.98: a deal's quote takes the deal's service type; its site for Basic info
     allData['quote_uniform_types'] = cats[6] || [];        // v7.9.65
     allData['quote_uniform_type_costs'] = cats[7] || [];   // v7.9.65
     allData['quote_support_subcategories'] = cats[8] || [];   // v7.9.71
@@ -19209,6 +19210,60 @@ function pbQuoteSiteName() {
   const s = pbQuoteIsDealQuote() && oppData.site_id ? ((allData['sites'] || []).find(x => +x.id === +oppData.site_id) || (_pbDealSite && +_pbDealSite.id === +oppData.site_id ? _pbDealSite : null)) : null;
   return s ? s.name : '';
 }
+// ─── v7.10.99: DURATION by revenue stream (Richard 2026-12-20: "annuity services have duration chosen by user
+// with a default, not annuity works differently. if a project plan is created, duration comes from that, else
+// chosen or calculated by the revenue stream inserted by the user"). An annuity type keeps the pick with its
+// default; a project type on a deal reads the deal's project plan (planned start → end, else its last task)
+// and, with no plan, offers the span of the deal's opportunity revenue stream while still letting the user pick.
+let _pbDealDur = null;   // { dealId, plan: { months, name, from, to } | null, stream: { months, from, to } | null }
+function pbMonthsBetween(a, b) { const [y1, m1] = String(a).slice(0, 7).split('-').map(Number), [y2, m2] = String(b).slice(0, 7).split('-').map(Number); return (y2 * 12 + m2) - (y1 * 12 + m1) + 1; }
+function pbQuoteIsAnnuity() { const sub = pbQuoteSub(); const rt = sub ? rsgRevenueType(sub) : (pbQuoteIsDealQuote() ? dealRevenueType(oppData) : null); return rt !== 'project'; }
+async function pbDealDurationLoad(dealId) {
+  if (_pbDealDur && +_pbDealDur.dealId === +dealId) return _pbDealDur;
+  const out = { dealId: +dealId, plan: null, stream: null };
+  try {
+    const [plans, streams] = await Promise.all([
+      apiGet('project_plans', 'deal_id=eq.' + (+dealId) + '&select=id,name,planned_start,planned_end').catch(() => []),
+      apiGet('revenue_streams', 'deal_id=eq.' + (+dealId) + '&stream_type=eq.opportunity&select=id').catch(() => []),
+    ]);
+    const plan = plans[0] || null;
+    const [tasks, months] = await Promise.all([
+      plan && plan.planned_start && !plan.planned_end ? apiGet('project_tasks', 'plan_id=eq.' + plan.id + '&due_date=not.is.null&select=due_date&order=due_date.desc&limit=1').catch(() => []) : Promise.resolve([]),
+      streams.length ? apiGet('revenue_stream_months', 'stream_id=eq.' + streams[0].id + '&select=month,opportunity_revenue&order=month.asc').catch(() => []) : Promise.resolve([]),
+    ]);
+    if (plan && plan.planned_start) {
+      const end = plan.planned_end || (tasks[0] && tasks[0].due_date) || null;
+      if (end && end >= plan.planned_start) out.plan = { months: pbMonthsBetween(plan.planned_start, end), name: plan.name || 'Project plan', from: plan.planned_start, to: end };
+    }
+    const withRev = months.filter(m => +m.opportunity_revenue > 0);
+    if (withRev.length) out.stream = { months: pbMonthsBetween(withRev[0].month, withRev[withRev.length - 1].month), from: withRev[0].month, to: withRev[withRev.length - 1].month };
+  } catch (e) { /* the pick stays */ }
+  _pbDealDur = out; return out;
+}
+// On open: a project quote on a deal with a plan takes the plan's duration (the plan is the authority).
+async function pbQuoteDurationEnsure() {
+  _pbDealDur = null;
+  if (!pbQ || !pbQuoteIsDealQuote() || pbQuoteIsAnnuity()) return;
+  const d = await pbDealDurationLoad(oppData.id);
+  if (d.plan && +pbQ.contract_duration_months !== d.plan.months) {
+    try { await api('quote_quotes', 'PATCH', { contract_duration_months: d.plan.months }, 'id=eq.' + pbQ.id, { silent: true }); } catch (e) { /* shown anyway */ }
+    pbQ.contract_duration_months = d.plan.months;
+  }
+}
+function pbDurationCellHtml(q) {
+  const ro = (value, title) => '<input class="form-control" type="text" value="' + pbEsc(value) + '" readonly title="' + pbEsc(title || '') + '" style="background:var(--bg);color:var(--text2);cursor:default;">';
+  const note = t => '<div style="font-size:11px;color:var(--text3);margin-top:3px;">' + t + '</div>';
+  if (pbQuoteIsAnnuity() || !pbQuoteIsDealQuote()) return pbDurationField(q.contract_duration_months);
+  const d = _pbDealDur && +_pbDealDur.dealId === +oppData.id ? _pbDealDur : null;
+  if (d && d.plan) return ro(d.plan.months + ' months', 'From the project plan') + note('From the project plan <strong>' + pbEsc(d.plan.name) + '</strong> (' + pbEsc(pgFmtDate(d.plan.from)) + ' – ' + pbEsc(pgFmtDate(d.plan.to)) + ')');
+  if (d && d.stream) {
+    const same = +q.contract_duration_months === d.stream.months;
+    const mon = ym => { const dt = new Date(ym + '-01T00:00:00'); return isNaN(dt) ? ym : dt.toLocaleDateString('en-ZA', { month: 'long', year: 'numeric' }); };
+    return pbDurationField(q.contract_duration_months) + note('Revenue stream: ' + d.stream.months + ' months (' + pbEsc(mon(d.stream.from)) + ' – ' + pbEsc(mon(d.stream.to)) + ')' +
+      (same ? '' : ' · <a href="#" onclick="event.preventDefault();pbDurationSave(' + d.stream.months + ')">Use ' + d.stream.months + '</a>'));
+  }
+  return pbDurationField(q.contract_duration_months) + note('No project plan or revenue stream on the deal yet — choose the duration');
+}
 function renderBasicInfoTab() {
   // v7.10.98 (Richard 2026-12-20): the manpower Basic info page carries, in his order, Client name ·
   // Site · Product / Service type · Expected order date · Expected start date · Duration, then the
@@ -19261,7 +19316,7 @@ function renderBasicInfoTab() {
     row('370px 170px 170px', [ fg('Contract name', '<input class="form-control" type="text" value="' + pbEsc(q.contract_name) + '" onchange="pbSaveQuoteField(\'contract_name\', this.value)">'), '<div></div>', '<div></div>' ]) +
     typeNote +
     row('370px 370px', [ clientCell, siteCell ]) +
-    row('370px 170px 170px 170px', [ typeCell, orderCell, fg('Expected start date', pbDateField('contract_start_date', q.contract_start_date, false)), fg('Duration', pbDurationField(q.contract_duration_months)) ]) +
+    row('370px 170px 170px 170px', [ typeCell, orderCell, fg('Expected start date', pbDateField('contract_start_date', q.contract_start_date, false)), fg('Duration', pbDurationCellHtml(q)) ]) +
     '<div style="font-size:11px;font-weight:600;color:var(--text3);text-transform:uppercase;letter-spacing:.04em;margin:14px 0 8px;">Quote settings</div>' +
     settings +
     fg('Notes', '<textarea class="form-control" style="height:240px;resize:vertical;" onchange="pbSaveQuoteField(\'notes\', this.value)">' + pbEsc(q.notes || '') + '</textarea>') +
@@ -19355,6 +19410,7 @@ async function pbDurationSave(v) {
   const wrap = document.getElementById('pb-dur-wrap');
   if (n >= 1) await pbSaveQuoteField('contract_duration_months', n);
   else if (String(v).trim() !== '') showStatus('Duration must be a whole number of months, 1 or more', 'error');
+  if (wrap && pbActiveTab === 'basic' && !pbQuoteIsAnnuity() && pbQuoteIsDealQuote()) { renderQuoteEditor(); return; }   // v7.10.99: the stream note beneath follows
   if (wrap) wrap.outerHTML = pbDurationField(pbQ.contract_duration_months);
 }
 
