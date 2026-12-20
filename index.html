@@ -1029,7 +1029,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
     <button class="btn btn-primary" id="login-setpw-btn" style="display:none;width:100%;justify-content:center;padding:11px;" onclick="submitNewPassword()">Set Password</button>
     <div style="margin-top:8px;">
               <div class="env-label" style="font-size:13px;font-weight:800;letter-spacing:0.08em;color:var(--navy);"></div>
-              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.101 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
+              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.102 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
             </div>
     <!-- PWA install: hidden automatically when already running as the installed app -->
     <div id="pwa-install-wrap" style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px;">
@@ -1069,7 +1069,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
       </div>
       <div style="margin-top:8px;display:flex;flex-direction:column;gap:3px;align-items:flex-start;">
         <div class="env-label" style="font-size:10px;font-weight:800;letter-spacing:0.08em;color:rgba(255,255,255,0.7);"></div>
-        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.101 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
+        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.102 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
       </div>
     </div>
   </aside>
@@ -11281,7 +11281,7 @@ async function oppFilesLoad() {
     ]);
     const qIds = (quotes || []).map(q => +q.id);
     const docs = qIds.length
-      ? await api('proposal_documents', 'GET', null, 'quote_id=in.(' + qIds.join(',') + ')&status=in.(issued,superseded,withdrawn)&select=id,quote_id,version,status,proposal_ref,issued_at,issued_by&order=issued_at.desc', { silent: true }).catch(() => [])
+      ? await api('proposal_documents', 'GET', null, 'quote_id=in.(' + qIds.join(',') + ')&status=in.(issued,superseded,withdrawn)&select=id,quote_id,version,status,proposal_ref,release_no,issued_at,issued_by,docx_path,docx_name&order=issued_at.desc', { silent: true }).catch(() => [])
       : [];
     if (!oppData || +oppData.id !== dealId) return;   // the user moved to another deal meanwhile
     oppFiles = rows || []; _oppFolders = folders || []; _oppProposalDocs = docs || [];
@@ -11344,12 +11344,19 @@ function oppFilesRender() {
   const autoRows = (f, indent) => {
     if (f.auto_source === 'Proposals') {
       if (!_oppProposalDocs.length) return `<div style="padding:6px 10px 6px ${indent}px;font-size:12px;color:var(--text3);border-bottom:1px solid var(--border);">Issued proposals appear here automatically.</div>`;
-      return _oppProposalDocs.map(d => `<div style="display:flex;align-items:center;gap:10px;padding:6px 10px 6px ${indent}px;border-bottom:1px solid var(--border);background:#FBF8F2;">
-          <div style="flex:1;"><a href="#" onclick="event.preventDefault(); pgOpenIssued(${+d.id})" style="color:#003057;font-weight:600;">${escHtml((d.proposal_ref || 'Proposal') + ' v' + d.version)}</a>
-            <span style="font-size:10px;font-weight:700;color:#8A6D3B;margin-left:6px;">FROM PROPOSAL BUILDER</span>${d.status !== 'issued' ? ` <span style="font-size:10px;color:var(--text3);">(${escHtml(d.status)})</span>` : ''}</div>
+      // v7.10.102: a Word-template proposal's issued FILE (docx_path) is what the folder offers first — the
+      // frozen HTML is only its outline. Label = the release number when the row carries one.
+      return _oppProposalDocs.map(d => {
+        const label = (d.release_no ? 'Release ' + String(d.release_no).padStart(3, '0') + ' · ' : '') + (d.proposal_ref || 'Proposal') + (d.release_no ? '' : ' v' + d.version);
+        const open = d.docx_path ? `pgOpenDocx(${+d.id})` : `pgOpenIssued(${+d.id})`;
+        return `<div style="display:flex;align-items:center;gap:10px;padding:6px 10px 6px ${indent}px;border-bottom:1px solid var(--border);background:#FBF8F2;">
+          <div style="flex:1;"><a href="#" onclick="event.preventDefault(); ${open}" style="color:#003057;font-weight:600;">${escHtml(label)}</a>
+            <span style="font-size:10px;font-weight:700;color:#8A6D3B;margin-left:6px;">FROM PROPOSAL BUILDER</span>${d.status !== 'issued' ? ` <span style="font-size:10px;color:var(--text3);">(${escHtml(d.status)})</span>` : ''}
+            ${d.docx_path ? `<div style="font-size:11px;color:var(--text3);">${escHtml(d.docx_name || 'Word file')}</div>` : ''}</div>
           <div style="font-size:12px;color:var(--text2);white-space:nowrap;">${escHtml(who(d.issued_by))} · ${d.issued_at ? new Date(d.issued_at).toLocaleDateString('en-ZA') : '—'}</div>
-          <button type="button" class="btn btn-ghost btn-sm" onclick="pgOpenIssued(${+d.id})">View</button>
-        </div>`).join('');
+          ${d.docx_path ? `<button type="button" class="btn btn-ghost btn-sm" data-pg-docx-btn="${+d.id}" onclick="pgOpenDocx(${+d.id})" title="${escAttr(d.docx_name || '')}"${_pgOpening.has(+d.id) ? ' disabled' : ''}>${_pgOpening.has(+d.id) ? 'Fetching…' : 'Word'}</button>` : ''}
+          <button type="button" class="btn btn-ghost btn-sm" onclick="pgOpenIssued(${+d.id})" title="${d.docx_path ? 'The frozen outline of this release' : 'The frozen document'}">${d.docx_path ? 'Summary' : 'View'}</button>
+        </div>`; }).join('');
     }
     if (f.auto_source === 'Invoices') return `<div style="padding:6px 10px 6px ${indent}px;font-size:12px;color:var(--text3);border-bottom:1px solid var(--border);">Invoices will be filed here automatically once Focus raises them — until then, attach them here directly.</div>`;
     return '';
@@ -17441,7 +17448,7 @@ async function pgDefaultDurationFor(stream) {
 function pgWordTemplate() { const t = pgState.templates.find(x => +x.id === +pgState.templateId); return pgTplIsWord(t) ? t : null; }
 function pgDocxReady() { return typeof DecompressionStream === 'function' && typeof CompressionStream === 'function'; }
 async function pgFilesUrl(kind, id) {   // kind 'template' | 'proposal' → a short-lived download URL
-  if (MOCK) { const row = kind === 'template' ? pgState.templates.find(t => +t.id === +id) || (pgAdmin.templates || []).find(t => +t.id === +id) : pgState.docs.find(d => +d.id === +id);
+  if (MOCK) { const row = kind === 'template' ? pgState.templates.find(t => +t.id === +id) || (pgAdmin.templates || []).find(t => +t.id === +id) : pgState.docs.find(d => +d.id === +id) || _oppProposalDocs.find(d => +d.id === +id);
     const blob = row && _mockFileBlobs.get(row.docx_path); if (!blob) throw new Error('Mock mode keeps files only until a reload'); return URL.createObjectURL(blob); }
   const r = await apiGet('files', kind + '=' + (+id));
   if (!r || !r.ok) throw new Error((r && r.error) || 'Could not reach the file');
@@ -18675,7 +18682,7 @@ async function pgOpenDocx(id) {
   if (_pgOpening.has(id)) return;
   _pgOpening.add(id); pgOpenDocxMark(id);
   try {
-    const d = pgState.docs.find(x => +x.id === id);
+    const d = pgState.docs.find(x => +x.id === id) || _oppProposalDocs.find(x => +x.id === id);   // the Files tab opens it with no quote open
     const resp = await fetch(await pgFilesUrl('proposal', id));
     if (!resp.ok) throw new Error('the file store answered ' + resp.status);
     pgSaveBlob(await resp.blob(), (d && d.docx_name) || 'proposal.docx');
