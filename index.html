@@ -1029,7 +1029,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
     <button class="btn btn-primary" id="login-setpw-btn" style="display:none;width:100%;justify-content:center;padding:11px;" onclick="submitNewPassword()">Set Password</button>
     <div style="margin-top:8px;">
               <div class="env-label" style="font-size:13px;font-weight:800;letter-spacing:0.08em;color:var(--navy);"></div>
-              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.100 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
+              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.101 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
             </div>
     <!-- PWA install: hidden automatically when already running as the installed app -->
     <div id="pwa-install-wrap" style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px;">
@@ -1069,7 +1069,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
       </div>
       <div style="margin-top:8px;display:flex;flex-direction:column;gap:3px;align-items:flex-start;">
         <div class="env-label" style="font-size:10px;font-weight:800;letter-spacing:0.08em;color:rgba(255,255,255,0.7);"></div>
-        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.100 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
+        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.101 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
       </div>
     </div>
   </aside>
@@ -15885,7 +15885,78 @@ async function pgLedgerAfterIssue(row, ctx, q, between) {
     if (oppData && +oppData.id === +q.deal_id) { try { await loadEngagements(q.deal_id); } catch (e) {} }
   } catch (e) { showStatus('Issued, but the engagement could not be logged: ' + e.message, 'error'); }
   if (between) await between();   // what the user must be told before the stage question (a Word file that was not stored)
+  await pgOfferStreamFromIssue(row, q);   // v7.10.101: the proposal feeds the pipeline
   await pgOfferStageMove(q);
+}
+// ── The proposal feeds the pipeline (v7.10.101, Richard 2026-12-20: "i created a proposal, why did it not populate my
+// pipeline?" → his pick: at Issue, Focus offers to write the deal's opportunity stream from the issued figures) ──────────
+// The Revenue Pipeline reads only revenue_stream_months; until now nothing but the generator and the grid wrote them, so a
+// deal whose proposal was out could still show nothing. After the engagement is logged and before the stage question, an
+// issued proposal on a deal offers ONE dialog: the issued monthly total over the proposal's months from the deal's expected
+// start date (the first month of revenue — the grid opens from it; the quote's own start date when the deal has none),
+// escalated by the service type's default for that year, at the quote's margin → written as the opportunity stream,
+// replacing what the stream held (never when the deal is secured, the stream is locked, or a month carries an actual).
+// The deal's margin follows the quote's. Declining writes nothing; the generator still works as before.
+async function pgOfferStreamFromIssue(row, q) {
+  q = q || pbQ;
+  if (!q || !q.deal_id || !row) return;
+  const pr = (row.content_json || {}).pricing || {};
+  const monthly = Math.round((+pr.monthly || 0) * 100) / 100, months = +pr.months || +q.contract_duration_months || 0;
+  if (!(monthly > 0) || !(months > 0)) return;
+  try {
+    const open = !!(oppData && +oppData.id === +q.deal_id);
+    if (open && oppRevLocked) return;
+    const deal = open ? oppData : (await apiGet('deals', 'id=eq.' + q.deal_id + '&select=id,name,stage_id,start_date,order_date,margin_pct,service_sub_id'))[0];
+    if (!deal) return;
+    if (!allData['stages']) allData['stages'] = await apiGet('stages', 'select=*&order=sort_order.asc');
+    if (!allData['stage_categories']) { try { allData['stage_categories'] = await apiGet('stage_categories', 'select=*'); } catch (e) { allData['stage_categories'] = []; } }
+    if (dealIsSecuredStage(deal.stage_id)) return;   // a secured forecast is locked (runSecuredProcess)
+    if (!allData['service_sub_all']) { try { allData['service_sub_all'] = await apiGet('service_sub', 'select=*&order=name.asc'); } catch (e) { allData['service_sub_all'] = []; } }
+    if (!allData['quote_annual_escalations']) { try { allData['quote_annual_escalations'] = await apiGet('quote_annual_escalations', 'select=*&order=year'); } catch (e) { allData['quote_annual_escalations'] = []; } }
+    const sub = (allData['service_sub_all'] || []).find(s => +s.id === +(deal.service_sub_id || q.service_sub_id)) || null;
+    const startDate = deal.start_date || q.contract_start_date;
+    if (!startDate) return;
+    const esc = rsgDefaultEscalation(startDate, sub) || 0;
+    const qm = pbNum(q.margin_pct), dm = pbNum(deal.margin_pct);
+    const margin = qm > 0 ? qm : (dm > 0 ? dm : rsgDefaultMargin(sub));
+    const streams = await apiGet('revenue_streams', 'deal_id=eq.' + deal.id + '&stream_type=eq.opportunity&select=id,locked');
+    if (streams[0] && streams[0].locked) return;
+    const existing = streams[0] ? await apiGet('revenue_stream_months', 'stream_id=eq.' + streams[0].id + '&select=id,month,opportunity_revenue,is_actual_revenue&order=month.asc') : [];
+    if (existing.some(m => m.is_actual_revenue)) return;   // actuals recorded: never overwritten from a proposal
+    const rows = rsgStreamMonths(monthly, months, startDate, esc, margin);
+    const tcv = rows.reduce((t, r) => t + r.opportunity_revenue, 0);
+    const had = existing.filter(m => +m.opportunity_revenue > 0);
+    const hadTotal = had.reduce((t, m) => t + +m.opportunity_revenue, 0);
+    const first = rows[0].month, last = rows[rows.length - 1].month;
+    const fmtYM = ym => pgFmtDate(ym + '-01').replace(/^1 /, '');
+    const startNote = (q.contract_start_date && deal.start_date && q.contract_start_date.slice(0, 7) !== deal.start_date.slice(0, 7))
+      ? '\n\nThe deal\'s expected start date is ' + pgFmtDate(deal.start_date) + ' and the quote\'s is ' + pgFmtDate(q.contract_start_date) + ': the stream follows the deal\'s, which is where the revenue grid opens.' : '';
+    const ok = await confirmDialog({
+      title: 'Write the revenue stream from ' + row.proposal_ref + '?',
+      message: 'The Revenue Pipeline reads the deal\'s revenue stream, not the proposal. Write the issued figures onto it?\n\n' +
+        pgMoney(monthly) + ' a month from ' + fmtYM(first) + ' to ' + fmtYM(last) + ' (' + months + ' months)' +
+        (esc ? ', stepping up ' + esc + '% each ' + (appSettings['escalation_month'] || 'April') : ', no escalation') +
+        ', at ' + margin + '% margin — ' + pgMoney(tcv) + ' over the term.' +
+        (had.length ? '\n\nThis REPLACES the ' + had.length + ' month' + (had.length === 1 ? '' : 's') + ' now on the stream (' + pgMoney(hadTotal) + ').' : '') +
+        (dm != null && Math.abs(dm - margin) > 0.004 ? '\n\nThe deal\'s margin ' + dm + '% becomes the quote\'s ' + margin + '%.' : '') + startNote,
+      confirmLabel: had.length ? 'Replace the stream' : 'Write the stream', cancelLabel: 'Leave it', danger: !!had.length });
+    if (!ok) return;
+    let sid = streams[0] ? streams[0].id : null;
+    if (!sid) { const made = await api('revenue_streams', 'POST', { deal_id: deal.id, stream_type: 'opportunity', locked: false }, 'select=id'); sid = made[0].id; }
+    if (existing.length) await api('revenue_stream_months', 'DELETE', null, 'stream_id=eq.' + sid);
+    await api('revenue_stream_months', 'POST', rows.map(r => Object.assign({ stream_id: sid }, r)), '', { prefer: 'return=minimal' });
+    if (dm == null || Math.abs(dm - margin) > 0.004) { try { await api('deals', 'PATCH', { margin_pct: margin }, 'id=eq.' + deal.id, { prefer: 'return=minimal' }); deal.margin_pct = margin; } catch (e) {} }
+    if (open) {   // the deal page beneath follows: the grid, the generator's inputs, the margin box
+      oppMonths = {}; rows.forEach(r => { oppMonths[r.month] = { revenue: r.opportunity_revenue }; });
+      const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+      set('opp-base-amount', monthly); set('opp-num-months', months); set('opp-escalation', esc); set('opp-margin-pct', margin);
+      if (typeof _oppAsOpened === 'object' && _oppAsOpened) _oppAsOpened.margin_pct = margin;
+      try { buildRevGrid(); recalcGrid(); } catch (e) {}
+      try { rsgRefresh(); } catch (e) {}
+      _oppAutoSavedAny = true;
+    }
+    showStatus('Revenue stream written from ' + row.proposal_ref + ': ' + pgMoney(tcv) + ' over ' + months + ' months', 'success');
+  } catch (e) { showStatus('Issued, but the revenue stream could not be written: ' + e.message, 'error'); }
 }
 async function pgOfferStageMove(q) {
   q = q || pbQ;
@@ -23363,6 +23434,24 @@ function updateRevTotals() {
   document.getElementById('rev-weighted').textContent = 'R ' + formatRev(weighted);
 }
 
+// The months of an annuity stream: `base` a month from `startDate` (YYYY-MM-DD) for `months`, stepping
+// up by `escPct` in every escalation month passed (settings.escalation_month) and staying stepped up
+// (v7.9.45). ONE home: the generator grid and the proposal issue path (v7.10.101) both read it.
+function rsgStreamMonths(base, months, startDate, escPct, marginPct) {
+  const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+  const escM = MONTHS.indexOf(appSettings['escalation_month'] || 'April') + 1;   // 1-based
+  const [startYear, startMonth] = String(startDate).split('-').map(Number);
+  const out = [];
+  let yearNum = 0;
+  for (let i = 0; i < months; i++) {
+    const totalM = (startMonth - 1) + i;
+    if (i > 0 && ((totalM % 12) + 1) === escM) yearNum++;
+    const key = (startYear + Math.floor(totalM / 12)) + '-' + String((totalM % 12) + 1).padStart(2, '0');
+    const revenue = Math.round(base * Math.pow(1 + (+escPct || 0) / 100, yearNum));
+    out.push({ month: key, opportunity_revenue: revenue, opportunity_margin: Math.round(revenue * (+marginPct || 0)) / 100 });
+  }
+  return out;
+}
 function autoPopulateGrid() {
   if (oppRevLocked) { showStatus('Forecast is locked — secured deals need a senior-approved re-forecast.', 'error'); return; }
   const base = +document.getElementById('opp-base-amount').value || 0;
@@ -23373,30 +23462,12 @@ function autoPopulateGrid() {
   if (!base) { showStatus('Enter a base amount first', 'error'); return; }
   if (!startDate) { showStatus('Enter a start date first', 'error'); return; }
 
-  const startParts = startDate.split('-');
-  const startYear = +startParts[0];
-  const startMonth = +startParts[1]; // 1-based
-  for (let i = 0; i < months; i++) {
-    const totalM = (startMonth - 1) + i;
-    const year = startYear + Math.floor(totalM / 12);
-    const month = (totalM % 12) + 1;
-    const key = year + '-' + String(month).padStart(2, '0');
-
-    // Apply escalation in the correct month
-    const escMonthName = appSettings['escalation_month'] || 'April';
-    const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
-    const escM = MONTHS.indexOf(escMonthName) + 1; // 1-based
-    // v7.9.45: the rate steps up in every escalation month passed and STAYS
-    // stepped up (it used to fall back the month after).
-    let yearNum = 0;
-    for (let j = 1; j <= i; j++) { if ((((startMonth - 1) + j) % 12) + 1 === escM) yearNum++; }
-    const escalatedAmount = base * Math.pow(1 + esc/100, yearNum);
-    if (!oppMonths[key]) oppMonths[key] = {};
-    oppMonths[key].revenue = Math.round(escalatedAmount);
-    // Update input if visible
-    const inp = document.getElementById('rev-r-' + key);
-    if (inp) inp.value = Math.round(escalatedAmount);
-  }
+  rsgStreamMonths(base, months, startDate, esc, 0).forEach(r => {
+    if (!oppMonths[r.month]) oppMonths[r.month] = {};
+    oppMonths[r.month].revenue = r.opportunity_revenue;
+    const inp = document.getElementById('rev-r-' + r.month);
+    if (inp) inp.value = r.opportunity_revenue;
+  });
   recalcGrid();
   buildRevGrid(); // rebuild to show all populated values
   showStatus('Grid populated');
