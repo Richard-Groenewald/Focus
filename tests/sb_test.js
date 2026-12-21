@@ -442,6 +442,114 @@ t('the files route still answers behind the session gate (attachments, Word temp
   }
   assert.ok(upstream(/^\/proposal_templates$/).length === 1 && upstream(/^\/proposal_documents$/).length === 1 && upstream(/^\/attachments$/).length === 1);
 });
+// v7.10.103: Open in Word — the dav address and the WebDAV verbs Word uses to open and save.
+async function raw(method, p, o) {
+  o = o || {};
+  const res = await sb.handler(new Request('https://fake.supabase.test/functions/v1/sb' + p, { method, headers: o.headers || {}, body: o.body }));
+  return { status: res.status, headers: res.headers, text: await res.text() };
+}
+const PK = new Uint8Array([0x50, 0x4b, 3, 4, 9, 9, 9, 9]);
+t('open in Word: the dav address needs a session, a draft and a path under the draft', async () => {
+  const tok = await staff();
+  db.docs.push({ id: 7, status: 'draft', docx_path: null, docx_name: null, content_json: { download: null }, updated_at: '2026-12-21T10:00:00Z' },
+               { id: 8, status: 'issued', docx_path: 'proposal_document/8/x/a.docx', docx_name: 'a.docx', content_json: {}, updated_at: '2026-12-21T10:00:00Z' });
+  const body = { action: 'dav', owner_id: 7, path: 'proposal_document/7/u1/Proposal.docx', file_name: 'Acme Proposal.docx' };
+  assert.strictEqual((await call('POST', '/files', { body })).status, 401, 'no session');
+  assert.strictEqual((await call('POST', '/files', { token: tok.thandi, body: Object.assign({}, body, { path: 'proposal_document/8/u1/x.docx' }) })).status, 400, 'a path under another row');
+  assert.strictEqual((await call('POST', '/files', { token: tok.thandi, body: Object.assign({}, body, { owner_id: 8, path: 'proposal_document/8/u1/x.docx' }) })).status, 409, 'not a draft');
+  assert.strictEqual((await call('POST', '/files', { token: tok.thandi, body: Object.assign({}, body, { owner_id: 9, path: 'proposal_document/9/u1/x.docx' }) })).status, 404, 'no such row');
+  const r = await call('POST', '/files', { token: tok.thandi, body });
+  assert.strictEqual(r.status, 200);
+  assert.ok(/^https:\/\/fake\.supabase\.test\/functions\/v1\/sb\/dav\/d1\.[A-Za-z0-9_-]+\.[0-9a-f]{64}\/Acme%20Proposal\.docx$/.test(r.json.url), r.json.url);
+  assert.strictEqual(r.json.name, 'Acme Proposal.docx');
+  assert.ok(r.json.t && r.json.expires > new Date().toISOString());
+  const tk = await sb.verifyDavToken('test-service-key', r.json.url.split('/dav/')[1].split('/')[0]);
+  assert.deepStrictEqual([tk.d, tk.s, tk.n, tk.u, tk.p, tk.t], [7, body.path, 'Acme Proposal.docx', 2, 12, r.json.t]);
+  assert.strictEqual(await sb.verifyDavToken('other-key', r.json.url.split('/dav/')[1].split('/')[0]), null, 'another key');
+});
+t('open in Word: Word opens, locks, saves and reads back through the dav address without a session', async () => {
+  const tok = await staff();
+  const ORIG = new Uint8Array([0x50, 0x4b, 3, 4, 1, 1, 1, 1]), EDIT = new Uint8Array([0x50, 0x4b, 3, 4, 2, 2, 2, 2, 2, 2]);
+  db.bucket.set('proposal_document/7/u1/Proposal.docx', ORIG);
+  const r = await call('POST', '/files', { token: tok.thandi, body: { action: 'dav', owner_id: 7, path: 'proposal_document/7/u1/Proposal.docx', file_name: 'Proposal.docx' } });
+  assert.strictEqual(r.status, 404, 'the row is not there yet');
+  db.docs.push({ id: 7, status: 'draft', docx_path: null, docx_name: null, content_json: {}, updated_at: '2026-12-21T10:00:00Z' });
+  const got = await call('POST', '/files', { token: tok.thandi, body: { action: 'dav', owner_id: 7, path: 'proposal_document/7/u1/Proposal.docx', file_name: 'Proposal.docx' } });
+  const davPath = '/dav/' + got.json.url.split('/dav/')[1];
+  // the browser records the download with the token id (the client does this after the address comes back)
+  db.docs[0].content_json = { download: { at: '2026-12-21T10:05:00Z', by: 12, by_name: 'Thandi', dav: { t: got.json.t, meta: { template_id: 2, fingerprint: 'fp1', valid_until: '2027-01-20' } } } };
+  // Office protocol discovery
+  const opt = await raw('OPTIONS', davPath);
+  assert.deepStrictEqual([opt.status, opt.headers.get('dav'), opt.headers.get('ms-author-via')], [200, '1,2', 'DAV']);
+  assert.ok(/PUT/.test(opt.headers.get('allow')) && /LOCK/.test(opt.headers.get('allow')));
+  const pf = await raw('PROPFIND', davPath, { headers: { Depth: '0' } });
+  assert.strictEqual(pf.status, 207);
+  assert.ok(/<D:displayname>Proposal\.docx<\/D:displayname>/.test(pf.text) && /<D:getcontentlength>8<\/D:getcontentlength>/.test(pf.text) && /<D:resourcetype\/>/.test(pf.text), pf.text);
+  const pfc = await raw('PROPFIND', davPath.replace(/\/[^/]*$/, ''), { headers: { Depth: '1' } });
+  assert.strictEqual(pfc.status, 207);
+  assert.ok(/<D:collection\/>/.test(pfc.text) && /Proposal\.docx/.test(pfc.text), 'the folder lists the file');
+  const head = await raw('HEAD', davPath);
+  assert.deepStrictEqual([head.status, head.headers.get('content-length'), head.headers.get('content-type')], [200, '8', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']);
+  const get = await raw('GET', davPath);
+  assert.strictEqual(get.status, 200);
+  assert.strictEqual(get.text, new TextDecoder().decode(ORIG), 'the marked copy');
+  assert.ok(/filename="Proposal\.docx"/.test(get.headers.get('content-disposition')));
+  const lock = await raw('LOCK', davPath, { headers: { Timeout: 'Second-3600' }, body: '<D:lockinfo xmlns:D="DAV:"/>' });
+  assert.strictEqual(lock.status, 200);
+  assert.ok(/^<opaquelocktoken:/.test(lock.headers.get('lock-token')) && /<D:owner>Thandi<\/D:owner>/.test(lock.text) && /Second-3600/.test(lock.text));
+  // the save
+  assert.strictEqual((await raw('PUT', davPath, { body: new Uint8Array(0) })).status, 204, 'a zero-byte create keeps nothing');
+  assert.strictEqual(db.docs[0].docx_path, null);
+  assert.strictEqual((await raw('PUT', davPath, { body: new TextEncoder().encode('not a zip') })).status, 415);
+  const put = await raw('PUT', davPath, { body: EDIT });
+  assert.strictEqual(put.status, 204, put.text);
+  const d = db.docs[0];
+  assert.ok(/^proposal_document\/7\/[0-9a-f-]{36}\/Proposal\.docx$/.test(d.docx_path), d.docx_path);
+  assert.strictEqual(d.docx_name, 'Proposal.docx');
+  assert.deepStrictEqual(Array.from(db.bucket.get(d.docx_path)), Array.from(EDIT), 'the saved bytes are in the bucket');
+  const ed = d.content_json.edited_docx;
+  assert.deepStrictEqual([ed.name, ed.size, ed.by, ed.by_name, ed.edited_in_word, ed.dav_t, ed.word_saves, ed.template_id, ed.fingerprint, ed.valid_until, ed.draft_page],
+    ['Proposal.docx', 10, 12, 'Thandi', true, got.json.t, 1, 2, 'fp1', '2027-01-20', true]);
+  assert.ok(ed.at && d.updated_at === ed.at && d.content_json.download.dav.t === got.json.t, 'the download record stays');
+  assert.strictEqual((await raw('PROPPATCH', davPath, { body: '<D:propertyupdate xmlns:D="DAV:"/>' })).status, 207);
+  assert.strictEqual((await raw('UNLOCK', davPath, { headers: { 'Lock-Token': lock.headers.get('lock-token') } })).status, 204);
+  // reading back serves what Word saved; a second save counts
+  assert.strictEqual((await raw('GET', davPath)).text, new TextDecoder().decode(EDIT));
+  assert.ok(/<D:getcontentlength>10<\/D:getcontentlength>/.test((await raw('PROPFIND', davPath, { headers: { Depth: '0' } })).text));
+  const EDIT2 = new Uint8Array([0x50, 0x4b, 3, 4, 3]);
+  assert.strictEqual((await raw('PUT', davPath, { body: EDIT2 })).status, 204);
+  assert.strictEqual(db.docs[0].content_json.edited_docx.word_saves, 2);
+  assert.strictEqual((await raw('GET', davPath)).text, new TextDecoder().decode(EDIT2));
+  // a temporary-name save: PUT under another name lands as the proposal's file, MOVE / DELETE are no-ops
+  const tmpPath = davPath.replace(/\/[^/]*$/, '/~WRD0001.tmp');
+  assert.strictEqual((await raw('PUT', tmpPath, { body: EDIT })).status, 204);
+  assert.strictEqual(db.docs[0].docx_name, 'Proposal.docx');
+  assert.strictEqual((await raw('MOVE', tmpPath, { headers: { Destination: 'https://x/' + davPath } })).status, 201);
+  assert.strictEqual((await raw('DELETE', tmpPath)).status, 204);
+  // refused saves: a stale window (another download, a revert), an issued row, oversize, a bad token, an expired token
+  const savedPath = db.docs[0].docx_path;
+  db.docs[0].content_json.download.dav.t = 'other1';
+  const stale = await raw('PUT', davPath, { body: EDIT });
+  assert.strictEqual(stale.status, 409); assert.ok(/out of date/.test(stale.text));
+  assert.strictEqual(db.docs[0].docx_path, savedPath, 'nothing written');
+  assert.strictEqual((await raw('GET', davPath)).text, new TextDecoder().decode(EDIT), 'GET still serves what this token saved last');
+  delete db.docs[0].content_json.download;
+  assert.strictEqual((await raw('PUT', davPath, { body: EDIT })).status, 409, 'reverted: no download record');
+  db.docs[0].content_json.download = { dav: { t: got.json.t } }; db.docs[0].status = 'issued';
+  assert.strictEqual((await raw('PUT', davPath, { body: EDIT })).status, 409, 'issued');
+  db.docs[0].status = 'draft';
+  const big = new Uint8Array(50 * 1024 * 1024 + 1); big[0] = 0x50; big[1] = 0x4b;
+  assert.strictEqual((await raw('PUT', davPath, { body: big })).status, 413);
+  assert.strictEqual((await raw('GET', davPath.replace(/^\/dav\/d1\.[^.]+\./, '/dav/d1.AAAA.'))).status, 404, 'a forged token');
+  assert.strictEqual((await raw('OPTIONS', '/dav/nonsense/x.docx')).status, 404);
+  clock += 13 * 60 * 60 * 1000;
+  const gone = await raw('GET', davPath);
+  assert.strictEqual(gone.status, 404); assert.ok(/expired/.test(gone.text));
+  clock -= 13 * 60 * 60 * 1000;
+  // the ordinary routes are untouched by the dav route: /files GET of the saved file signs it as before
+  assert.strictEqual((await call('GET', '/files?proposal=7', { token: tok.thandi })).status, 502, 'the fake has no signing endpoint, but the route ran');
+  assert.ok(upstream(/^\/proposal_documents$/).length > 0);
+});
 t('permsOf: roles, overrides, Admin', async () => {
   const row = { user_roles: [{ roles: { name: 'Sales', role_permissions: [{ permissions: { name: 'a' } }, { permissions: { name: 'b' } }] } },
     { roles: { name: 'Admin', role_permissions: [] } }, { roles: null }],

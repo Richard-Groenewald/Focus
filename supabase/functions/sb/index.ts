@@ -465,6 +465,8 @@ const authReply = json;
 //        -> { ok, path, uploadUrl }  a one-time URL the browser PUTs the file to
 //   GET  /files?download=<attachments.id> | ?template=<proposal_templates.id> | ?proposal=<proposal_documents.id>
 //        -> { ok, url }              a 5-minute URL that downloads under the file's name
+//   POST /files { action: 'dav', owner_id: <proposal_documents.id>, path, file_name }
+//        -> { ok, t, url, expires }  the WebDAV address Word opens and saves back to (v7.10.103, below)
 const FILE_BUCKET = 'attachments';
 const FILE_MAX_BYTES = 50 * 1024 * 1024;
 const FILE_OWNERS: Record<string, string> = { deal: 'deals', proposal_template: 'proposal_templates', proposal_document: 'proposal_documents' };   // a contract or project is the same deals row once secured
@@ -473,7 +475,7 @@ const FILE_OWNERS: Record<string, string> = { deal: 'deals', proposal_template: 
 const FILE_DOCX: Record<string, string> = { template: 'proposal_templates', proposal: 'proposal_documents' };
 const encPath = (p: string) => String(p).split('/').map(encodeURIComponent).join('/');
 
-async function handleFiles(req: Request, url: URL): Promise<Response> {
+async function handleFiles(req: Request, url: URL, session: Session): Promise<Response> {
   if (req.method === 'GET') {
     const docxKind = Object.keys(FILE_DOCX).find(k => url.searchParams.get(k));
     const id = parseInt(url.searchParams.get(docxKind || 'download') || '', 10);
@@ -497,6 +499,7 @@ async function handleFiles(req: Request, url: URL): Promise<Response> {
   if (req.method !== 'POST') return authReply(405, { ok: false, error: 'Bad request' });
   let body: any;
   try { body = JSON.parse((await req.text()) || '{}'); } catch (_e) { return authReply(400, { ok: false, error: 'Bad request' }); }
+  if (body.action === 'dav') return handleFilesDav(body, session);   // v7.10.103: an address Word opens and saves back to
   if (body.action !== 'upload') return authReply(400, { ok: false, error: 'Bad request' });
   const table = FILE_OWNERS[body.owner];
   const ownerId = parseInt(body.owner_id, 10);
@@ -517,6 +520,186 @@ async function handleFiles(req: Request, url: URL): Promise<Response> {
   const rel = signed && (signed.url || (signed.token ? `/object/upload/sign/${FILE_BUCKET}/${encPath(path)}?token=${signed.token}` : null));
   if (!rel) return authReply(502, { ok: false, error: 'File storage is unavailable right now' });
   return authReply(200, { ok: true, path, uploadUrl: 'https://' + SB + '/storage/v1' + rel });
+}
+
+// ── Open in Word (v7.10.103) ─────────────────────────────────────────────────
+// Word opens a proposal draft FROM Focus and saves it BACK, over WebDAV. The browser builds the
+// marked draft, uploads it to the bucket as before, asks POST /files { action: 'dav' } for an
+// address, and hands Word the link ms-word:ofe|u|<address>. The address is
+//   https://<project>.supabase.co/functions/v1/sb/dav/<token>/<name>.docx
+// on THIS function (never through Netlify, whose rewrite is for the browser): Word carries no
+// Focus session, so the token IS the authorisation — d1.<payload>.<hmac>, signed like a session
+// token with its own derived key, naming one draft row (d), the file first served (s: the marked
+// copy the browser uploaded), its name (n), the person (u / p), a random id (t) and an expiry (e).
+// Verbs: OPTIONS (DAV: 1,2 + MS-Author-Via, which is what makes Word offer Save rather than a
+// read-only copy), PROPFIND, PROPPATCH, HEAD, GET, LOCK / UNLOCK (stateless: one editor per draft),
+// PUT, and MOVE / DELETE as no-ops for a client that saves through a temporary name. A PUT stores
+// the bytes under a fresh path and records them on the draft row exactly as "Upload Word edit"
+// does (docx_path / docx_name / content_json.edited_docx, with edited_in_word and the token id), so
+// the Proposal tab, Issue and the Files tab read it as any other edited file; GET then serves that
+// latest file. A PUT is refused (409) once the draft's download record no longer names this token
+// (a Revert, Reset, or a later Open in Word) or the row is no longer a draft, so a Word window left
+// open cannot overwrite later work. Errors are 404 / 409 / 413 / 415, never 401: a 401 makes Word
+// ask for credentials nobody has.
+const DAV_TTL_MS = 12 * 60 * 60 * 1000;
+const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const _davKeys = new Map<string, Promise<Uint8Array>>();
+function davKey(key: string): Promise<Uint8Array> {
+  let p = _davKeys.get(key);
+  if (!p) { p = hmacSha256(te.encode(String(key)), 'focus-dav-v1'); _davKeys.set(key, p); }
+  return p;
+}
+export type DavToken = { t: string; d: number; s: string; n: string; u: number; p: number | null; e: number };
+export async function issueDavToken(key: string, tok: DavToken): Promise<string> {
+  const body = b64url(JSON.stringify(tok));
+  return 'd1.' + body + '.' + hex(await hmacSha256(await davKey(key), body));
+}
+export async function verifyDavToken(key: string, token: unknown): Promise<DavToken | null> {
+  try {
+    const parts = String(token || '').split('.');
+    if (parts.length !== 3 || parts[0] !== 'd1') return null;
+    const expect = await hmacSha256(await davKey(key), parts[1]);
+    if (!timingSafeEqual(unhex(parts[2]), expect)) return null;
+    const tok = JSON.parse(unb64url(parts[1]));
+    if (!tok || !tok.t || !tok.d || !tok.s || !tok.e || Date.now() > +tok.e) return null;
+    return tok as DavToken;
+  } catch (_e) { return null; }
+}
+const davName = (n: unknown) => {
+  let s = String(n || 'Proposal').normalize('NFKD').replace(/[\\/:*?"<>|\x00-\x1f]+/g, '_').trim().slice(0, 120) || 'Proposal';
+  if (!/\.docx$/i.test(s)) s += '.docx';
+  return s;
+};
+// POST /files { action: 'dav', owner_id: <proposal_documents.id>, path: <bucket path the browser uploaded>, file_name }
+async function handleFilesDav(body: any, session: Session): Promise<Response> {
+  const id = parseInt(body.owner_id, 10), path = String(body.path || '');
+  if (!id || !path.startsWith(`proposal_document/${id}/`) || path.includes('..')) return authReply(400, { ok: false, error: 'Bad request' });
+  let rows: any;
+  try { rows = await sbRest('GET', `/proposal_documents?id=eq.${id}&select=id,status`); }
+  catch (_e) { return authReply(500, { ok: false, error: 'Files are unavailable right now' }); }
+  if (!rows || !rows.length) return authReply(404, { ok: false, error: 'Record not found' });
+  if (rows[0].status !== 'draft') return authReply(409, { ok: false, error: 'Only a draft can be opened in Word' });
+  const name = davName(body.file_name);
+  const tok: DavToken = { t: crypto.randomUUID().slice(0, 8), d: id, s: path, n: name, u: session.userId, p: session.personId, e: Date.now() + DAV_TTL_MS };
+  const token = await issueDavToken(KEY, tok);
+  return authReply(200, { ok: true, t: tok.t, expires: new Date(tok.e).toISOString(), name, url: `https://${SB}/functions/v1/sb/dav/${token}/${encodeURIComponent(name)}` });
+}
+const DAV_HEADERS: Record<string, string> = {
+  'DAV': '1,2', 'MS-Author-Via': 'DAV', 'Allow': 'OPTIONS, GET, HEAD, PUT, PROPFIND, PROPPATCH, LOCK, UNLOCK, MOVE, DELETE',
+  'Cache-Control': 'no-store', ...CORS,
+  'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS', 'Access-Control-Expose-Headers': 'Content-Disposition, ETag, Last-Modified',
+};
+const davText = (status: number, text: string, extra?: Record<string, string>) =>
+  new Response(text || null, { status, headers: { 'Content-Type': 'text/plain; charset=utf-8', ...DAV_HEADERS, ...(extra || {}) } });
+const davXml = (status: number, xml: string, extra?: Record<string, string>) =>
+  new Response('<?xml version="1.0" encoding="utf-8"?>' + xml, { status, headers: { 'Content-Type': 'application/xml; charset=utf-8', ...DAV_HEADERS, ...(extra || {}) } });
+const xmlEsc = (s: unknown) => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' } as Record<string, string>)[c]);
+const httpDate = (iso: unknown) => { const d = new Date(String(iso || '')); return (isNaN(d.getTime()) ? new Date() : d).toUTCString(); };
+// Raw bytes to and from the bucket (sbStorage speaks JSON to the signing endpoints; this is the object itself).
+function sbObject(method: string, path: string, body?: BodyInit | null, headers?: Record<string, string>): Promise<Response> {
+  return fetch(`https://${SB}/storage/v1/object/${FILE_BUCKET}/${encPath(path)}`, {
+    method, body: body || undefined,
+    headers: { 'apikey': KEY, 'Authorization': 'Bearer ' + KEY, ...(headers || {}) },
+  });
+}
+async function davRow(id: number): Promise<any> {
+  const rows = await sbRest('GET', `/proposal_documents?id=eq.${id}&select=id,status,docx_path,docx_name,content_json,updated_at`);
+  return rows && rows[0] || null;
+}
+// The file Word reads: what it last saved through this token, else the marked copy the token was made for.
+function davPathOf(row: any, tok: DavToken): string {
+  const ed = row && row.content_json && row.content_json.edited_docx;
+  return (ed && ed.dav_t === tok.t && row.docx_path) ? String(row.docx_path) : tok.s;
+}
+function davFileProps(href: string, tok: DavToken, size: number | null, modified: string, etag: string): string {
+  return '<D:response><D:href>' + xmlEsc(href) + '</D:href><D:propstat><D:prop>'
+    + '<D:displayname>' + xmlEsc(tok.n) + '</D:displayname><D:resourcetype/>'
+    + (size == null ? '' : '<D:getcontentlength>' + size + '</D:getcontentlength>')
+    + '<D:getcontenttype>' + DOCX_MIME + '</D:getcontenttype>'
+    + '<D:getlastmodified>' + xmlEsc(modified) + '</D:getlastmodified><D:creationdate>' + xmlEsc(new Date(tok.e - DAV_TTL_MS).toISOString()) + '</D:creationdate>'
+    + '<D:getetag>' + xmlEsc(etag) + '</D:getetag>'
+    + '<D:supportedlock><D:lockentry><D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype></D:lockentry></D:supportedlock>'
+    + '<D:lockdiscovery/>'
+    + '</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>';
+}
+async function handleDav(req: Request, url: URL, rel: string): Promise<Response> {
+  const m = /^\/dav\/([^/]+)(?:\/([^/]*))?\/?$/.exec(rel);
+  const tok = m ? await verifyDavToken(KEY, m[1]) : null;
+  if (!tok) return davText(404, 'This Word link has expired. Open the proposal in Focus and press Edit in Word again.');
+  const isCollection = !m![2];
+  const method = req.method.toUpperCase();
+  const base = url.pathname.slice(0, url.pathname.indexOf('/dav/') + 5) + m![1];   // …/dav/<token>
+  const fileHref = base + '/' + encodeURIComponent(tok.n);
+  const collHref = base + '/';
+  if (method === 'OPTIONS') return davText(200, '', { 'Content-Length': '0' });
+  let row: any = null;
+  try { row = await davRow(tok.d); } catch (_e) { return davText(503, 'Focus could not read the draft — try again'); }
+  if (!row) return davText(404, 'The draft no longer exists');
+  const path = davPathOf(row, tok);
+  const ed = row.content_json && row.content_json.edited_docx;
+  const modified = httpDate(ed && ed.dav_t === tok.t ? ed.at : row.updated_at);
+  const etag = '"' + hex(await hmacSha256(await davKey(KEY), path)).slice(0, 16) + '"';
+  if (method === 'PROPFIND') {
+    const depth = String(req.headers.get('depth') || 'infinity');
+    let size: number | null = null;
+    try { const h = await sbObject('HEAD', path); if (h.ok) { const n = parseInt(h.headers.get('content-length') || '', 10); if (n >= 0) size = n; } } catch (_e) { /* size unknown */ }
+    let body = '<D:multistatus xmlns:D="DAV:">';
+    if (isCollection) {
+      body += '<D:response><D:href>' + xmlEsc(collHref) + '</D:href><D:propstat><D:prop><D:displayname>Focus proposal</D:displayname><D:resourcetype><D:collection/></D:resourcetype>'
+        + '<D:getlastmodified>' + xmlEsc(modified) + '</D:getlastmodified><D:supportedlock/></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>';
+      if (depth !== '0') body += davFileProps(fileHref, tok, size, modified, etag);
+    } else body += davFileProps(fileHref, tok, size, modified, etag);
+    return davXml(207, body + '</D:multistatus>');
+  }
+  if (method === 'PROPPATCH') {   // Word sets Win32 file attributes after a save; agreed to and forgotten
+    return davXml(207, '<D:multistatus xmlns:D="DAV:"><D:response><D:href>' + xmlEsc(isCollection ? collHref : fileHref) + '</D:href><D:propstat><D:prop/><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>');
+  }
+  if (method === 'LOCK') {
+    const timeout = /Second-(\d+)/.exec(req.headers.get('timeout') || '');
+    const secs = Math.min(Math.max(timeout ? +timeout[1] : 1800, 60), 3600);
+    const lockToken = 'opaquelocktoken:' + crypto.randomUUID();
+    const who = (row.content_json && row.content_json.download && row.content_json.download.by_name) || 'Focus';
+    const body = '<D:prop xmlns:D="DAV:"><D:lockdiscovery><D:activelock><D:locktype><D:write/></D:locktype><D:lockscope><D:exclusive/></D:lockscope><D:depth>0</D:depth>'
+      + '<D:owner>' + xmlEsc(who) + '</D:owner><D:timeout>Second-' + secs + '</D:timeout><D:locktoken><D:href>' + lockToken + '</D:href></D:locktoken>'
+      + '<D:lockroot><D:href>' + xmlEsc(fileHref) + '</D:href></D:lockroot></D:activelock></D:lockdiscovery></D:prop>';
+    return davXml(200, body, { 'Lock-Token': '<' + lockToken + '>' });
+  }
+  if (method === 'UNLOCK') return davText(204, '');
+  if (method === 'MOVE' || method === 'DELETE') return davText(method === 'MOVE' ? 201 : 204, '');   // a temporary-name save: the PUT already landed
+  if (method === 'HEAD' || method === 'GET') {
+    if (isCollection) return davText(405, 'Not a file');
+    let up: Response;
+    try { up = await sbObject(method, path); } catch (_e) { return davText(503, 'The file store did not answer — try again'); }
+    if (!up.ok) return davText(up.status === 404 ? 404 : 502, up.status === 404 ? 'The file is no longer in the store' : 'The file store answered ' + up.status);
+    const h: Record<string, string> = { ...DAV_HEADERS, 'Content-Type': DOCX_MIME, 'Last-Modified': modified, 'ETag': etag, 'Accept-Ranges': 'none',
+      'Content-Disposition': 'inline; filename="' + tok.n.replace(/"/g, '') + '"; filename*=UTF-8\'\'' + encodeURIComponent(tok.n) };
+    const len = up.headers.get('content-length'); if (len) h['Content-Length'] = len;
+    return new Response(method === 'HEAD' ? null : up.body, { status: 200, headers: h });
+  }
+  if (method === 'PUT') {
+    if (isCollection) return davText(405, 'Not a file');
+    const bytes = new Uint8Array(await req.arrayBuffer());
+    if (!bytes.length) return davText(204, '', { 'ETag': etag });   // a zero-byte create precedes some saves; nothing to keep
+    if (bytes.length > FILE_MAX_BYTES) return davText(413, 'Files are limited to 50 MB');
+    if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) return davText(415, 'Only a Word file (.docx) can be saved here');
+    if (row.status !== 'draft') return davText(409, 'This proposal has been issued — it can no longer be changed from Word');
+    const rec = row.content_json && row.content_json.download;
+    if (!rec || !rec.dav || rec.dav.t !== tok.t) return davText(409, 'This Word window is out of date: the draft was reverted, reset or opened in Word again. Close it and press Edit in Word in Focus.');
+    const newPath = `proposal_document/${tok.d}/${crypto.randomUUID()}/${tok.n}`;
+    let stored: Response;
+    try { stored = await sbObject('POST', newPath, bytes, { 'Content-Type': DOCX_MIME, 'x-upsert': 'false' }); }
+    catch (_e) { return davText(503, 'The file store did not answer — save again'); }
+    if (!stored.ok) return davText(502, 'The file store refused the save (' + stored.status + ')');
+    const at = new Date().toISOString();
+    const prev = (ed && ed.dav_t === tok.t) ? ed : {};
+    const meta = Object.assign({}, rec.dav.meta || {}, { name: tok.n, size: bytes.length, at, by: tok.p, by_name: rec.by_name || prev.by_name || '',
+      draft_page: true, placeholders_left: (rec.dav.meta && rec.dav.meta.placeholders_left) || 0, edited_in_word: true, dav_t: tok.t, word_saves: ((prev && prev.word_saves) || 0) + 1 });
+    const content = Object.assign({}, row.content_json || {}, { edited_docx: meta });
+    try { await sbRest('PATCH', `/proposal_documents?id=eq.${tok.d}&status=eq.draft`, { docx_path: newPath, docx_name: tok.n, content_json: content, updated_at: at }); }
+    catch (_e) { return davText(503, 'Saved to the store but Focus could not record it — save again'); }
+    return davText(204, '', { 'ETag': '"' + hex(await hmacSha256(await davKey(KEY), newPath)).slice(0, 16) + '"', 'Last-Modified': httpDate(at) });
+  }
+  return davText(405, 'Method not allowed');
 }
 
 // ── Auth ─────────────────────────────────────────────────────────────────────
@@ -957,10 +1140,13 @@ const GUARDED_TABLES: Record<string, string> = {
 
 export async function handler(req: Request): Promise<Response> {
   if (!KEY) return new Response('Missing service key', { status: 500, headers: { 'Access-Control-Allow-Origin': '*' } });
-  if (req.method === 'OPTIONS') return new Response('', { status: 200, headers: CORS });
-
   const url = new URL(req.url);
   const rel = restPath(url);
+  // Open in Word (v7.10.103): Word talks to /dav/<token>/<name> with no Focus session — the signed
+  // token in the path is the authorisation, and its OPTIONS must answer with the DAV headers.
+  if (/^\/dav\//.test(rel)) return handleDav(req, url, rel);
+  if (req.method === 'OPTIONS') return new Response('', { status: 200, headers: CORS });
+
   // Auth is handled here, not proxied: the browser must never be able to read
   // password_hash / password_salt, and PostgREST would happily serve them.
   if (/^\/auth\/?$/.test(rel)) {
@@ -994,7 +1180,7 @@ export async function handler(req: Request): Promise<Response> {
     : (req.headers.get('x-real-actor-id') || '');
 
   // File signing — after the gate, never proxied to PostgREST.
-  if (/^\/files\/?$/.test(rel)) return handleFiles(req, url);
+  if (/^\/files\/?$/.test(rel)) return handleFiles(req, url, session);
 
   // ── What a browser may ask PostgREST for (v7.10.59) ──
   // A table, or rpc/<function>, spelled plainly: a path that needs decoding is refused

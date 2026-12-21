@@ -25,6 +25,8 @@ function makeFake(opts) {
     overrides: [],      // { user_id, name, granted }
     sessions: [], audit: [], calls: [],
     failNext: 0,        // the next n requests die on the wire
+    docs: [],           // proposal_documents (v7.10.103 Open in Word)
+    bucket: new Map(),  // the attachments bucket: path -> bytes
     failEmbed: false,   // the permissions embed answers 400
   };
 
@@ -175,6 +177,27 @@ function makeFake(opts) {
     const path = url.pathname.replace(/^\/rest\/v1/, '');
     db.calls.push({ method, path, search: url.search, headers, body: bodyText });
     if (db.failNext > 0) { db.failNext--; throw new TypeError('fetch failed'); }
+    // The storage bucket (v7.10.103 Open in Word): raw objects under /storage/v1/object/<bucket>/<path>.
+    const so = /^\/storage\/v1\/object\/attachments\/(.+)$/.exec(url.pathname);
+    if (so) {
+      const key = decodeURIComponent(so[1]);
+      if (method === 'POST' || method === 'PUT') {
+        if (db.bucket.has(key) && headers['x-upsert'] !== 'true') return reply(400, { statusCode: '409', error: 'Duplicate', message: 'The resource already exists' });
+        db.bucket.set(key, init.body instanceof Uint8Array ? init.body : new TextEncoder().encode(bodyText));
+        return reply(200, { Key: 'attachments/' + key });
+      }
+      const bytes = db.bucket.get(key);
+      if (!bytes) return reply(404, { statusCode: '404', error: 'not_found', message: 'Object not found' });
+      return new Response(method === 'HEAD' ? null : bytes, { status: 200, headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(bytes.length) } });
+    }
+    if (path === '/proposal_documents') {
+      const q0 = url.searchParams, idm = /^eq\.(\d+)$/.exec(q0.get('id') || ''), stm = /^eq\.(\w+)$/.exec(q0.get('status') || '');
+      let rows = db.docs.filter(d => (!idm || d.id === +idm[1]) && (!stm || d.status === stm[1]));
+      if (method === 'PATCH') { const patch = JSON.parse(bodyText || '{}'); rows.forEach(d => Object.assign(d, patch)); return reply(200, rows); }
+      const sel = (q0.get('select') || '*').split(',');
+      if (q0.get('docx_path') === 'not.is.null') rows = rows.filter(d => d.docx_path);
+      return reply(200, rows.map(d => sel[0] === '*' ? Object.assign({}, d) : Object.fromEntries(sel.map(c => [c, d[c]]))));
+    }
 
     const m = /^\/rpc\/([a-z_0-9]+)$/.exec(path);
     if (m && /^auth_/.test(m[1])) {
