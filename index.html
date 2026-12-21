@@ -1029,7 +1029,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
     <button class="btn btn-primary" id="login-setpw-btn" style="display:none;width:100%;justify-content:center;padding:11px;" onclick="submitNewPassword()">Set Password</button>
     <div style="margin-top:8px;">
               <div class="env-label" style="font-size:13px;font-weight:800;letter-spacing:0.08em;color:var(--navy);"></div>
-              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.102 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
+              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.103 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
             </div>
     <!-- PWA install: hidden automatically when already running as the installed app -->
     <div id="pwa-install-wrap" style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px;">
@@ -1069,7 +1069,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
       </div>
       <div style="margin-top:8px;display:flex;flex-direction:column;gap:3px;align-items:flex-start;">
         <div class="env-label" style="font-size:10px;font-weight:800;letter-spacing:0.08em;color:rgba(255,255,255,0.7);"></div>
-        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.102 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
+        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.103 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
       </div>
     </div>
   </aside>
@@ -10480,7 +10480,7 @@ async function renderContractsPage() {
   head.innerHTML = '';
   body.innerHTML = '<tr class="empty-row"><td>Loading…</td></tr>';
   try {
-    const [stages, cats, subs, majors, orgs, sites, people] = await Promise.all([
+    const [stages, cats, subs, majors, orgs, sites, people, regions] = await Promise.all([
       apiGet('stages', 'select=*'),
       allData['stage_categories'] ? Promise.resolve(allData['stage_categories']) : apiGet('stage_categories', 'select=*'),
       apiGet('service_sub', 'select=*'),
@@ -10488,8 +10488,9 @@ async function renderContractsPage() {
       allData['organisations'] ? Promise.resolve(allData['organisations']) : apiGetAll('organisations', 'select=*'),
       allData['sites'] ? Promise.resolve(allData['sites']) : apiGetAll('sites', 'select=id,name,organisation_id'),
       allData['people'] ? Promise.resolve(allData['people']) : apiGet('people', 'select=id,first_name,last_name'),
+      allData['regions'] ? Promise.resolve(allData['regions']) : apiGet('regions', 'select=*'),   // v7.10.103: the delivery region
     ]);
-    allData['stages'] = stages; allData['stage_categories'] = cats; allData['organisations'] = orgs; allData['sites'] = sites; allData['people'] = people;
+    allData['stages'] = stages; allData['stage_categories'] = cats; allData['organisations'] = orgs; allData['sites'] = sites; allData['people'] = people; allData['regions'] = regions;
     const securedIds = stages.filter(s => dealIsSecuredStage(s.id)).map(s => +s.id);
     const deals = securedIds.length ? await apiGetAll('deals', 'stage_id=in.(' + securedIds.join(',') + ')&select=*') : [];
     const ids = deals.map(d => +d.id);
@@ -10518,6 +10519,7 @@ async function renderContractsPage() {
       return {
         d, rt, org,
         delivery: dlv ? [dlv.first_name, dlv.last_name].filter(Boolean).join(' ') : '',
+        region: (regions.find(x => +x.id === +d.region_id) || {}).name || '',   // v7.10.103: the deal's region (Richard: "add delivery region to list")
         client: org.name || '—',
         name: d.name || '—',
         site: (sites.find(s => +s.id === +d.site_id) || {}).name || '',
@@ -10561,6 +10563,7 @@ async function renderContractsPage() {
         { key: 'account',   label: 'Pastel account',    get: r => r.account },
         { key: 'owner',     label: 'Sales owner',       get: r => r.owner },
         { key: 'delivery',  label: 'Delivery owner',    get: r => r.delivery },   // v7.10.51
+        { key: 'region',    label: 'Delivery region',   get: r => r.region },     // v7.10.103
         { key: 'extension', label: 'Extension',         get: r => r.extension },
         { key: 'integrity', label: 'Integrity',         get: r => integrityText(r.d), sortGet: r => ({ none: 0, stale: 1, ok: 2 })[dealIntegrity(r.d).state] },   // v7.10.53
       ],
@@ -10576,6 +10579,7 @@ async function renderContractsPage() {
         <td>${r.account ? escHtml(r.account) + (r.accountFromOrg ? ' <span style="font-size:10px;color:var(--text3);" title="Taken from the client — not yet on the contract itself">client</span>' : '') : '<span style="color:#9A3412;font-weight:600;">none</span>'}</td>
         <td style="white-space:nowrap;">${escHtml(r.owner || '—')}</td>
         <td style="white-space:nowrap;">${r.delivery ? escHtml(r.delivery) : '<span style="color:#9A3412;">not set</span>'}</td>
+        <td style="white-space:nowrap;">${r.region ? escHtml(r.region) : '<span style="color:#9A3412;">not set</span>'}</td>
         <td style="white-space:nowrap;font-size:12px;color:var(--text2);">${escHtml(r.extension || '—')}</td>
         <td style="white-space:nowrap;">${integrityCellHtml(r.d, true)}</td>
       </tr>`,
@@ -10611,14 +10615,15 @@ function contractsExportXlsx() {
     { label: 'Pastel account', type: 'text', width: 16 },
     { label: 'Sales owner', type: 'text', width: 20 },
     { label: 'Delivery owner', type: 'text', width: 20 },
+    { label: 'Delivery region', type: 'text', width: 18 },   // v7.10.103
     { label: 'Extension', type: 'text', width: 20 },
     { label: 'Integrity', type: 'text', width: 24 },
   ];
   const data = rows.map(r => [
     r.client, groupOf(r.d.org_id), r.name, r.inFocus ? 'Yes' : '', r.site, r.rt ? r.service : 'Service type not set',
-    r.start, r.end, r.monthly, r.account, r.owner, r.delivery, r.extension, integrityText(r.d),
+    r.start, r.end, r.monthly, r.account, r.owner, r.delivery, r.region, r.extension, integrityText(r.d),
   ]);
-  const total = ['Total', '', rows.length + ' contract' + (rows.length === 1 ? '' : 's'), '', '', '', '', '', rows.reduce((t, r) => t + (+r.monthly || 0), 0), '', '', '', '', ''];
+  const total = ['Total', '', rows.length + ' contract' + (rows.length === 1 ? '' : 's'), '', '', '', '', '', rows.reduce((t, r) => t + (+r.monthly || 0), 0), '', '', '', '', '', ''];
   const filtered = rows.length !== s.rows.length;
   xlsxDownload({ filename: 'focus-contracts-' + new Date().toISOString().slice(0, 10) + '.xlsx', sheet: 'Contracts', columns, rows: data, total });
   showStatus(rows.length + ' contract' + (rows.length === 1 ? '' : 's') + ' exported' + (filtered ? ' (the filters in force applied — ' + s.rows.length + ' listed in all)' : ''));
