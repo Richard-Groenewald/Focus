@@ -1029,7 +1029,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
     <button class="btn btn-primary" id="login-setpw-btn" style="display:none;width:100%;justify-content:center;padding:11px;" onclick="submitNewPassword()">Set Password</button>
     <div style="margin-top:8px;">
               <div class="env-label" style="font-size:13px;font-weight:800;letter-spacing:0.08em;color:var(--navy);"></div>
-              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.102 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
+              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.104 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
             </div>
     <!-- PWA install: hidden automatically when already running as the installed app -->
     <div id="pwa-install-wrap" style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px;">
@@ -1069,7 +1069,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
       </div>
       <div style="margin-top:8px;display:flex;flex-direction:column;gap:3px;align-items:flex-start;">
         <div class="env-label" style="font-size:10px;font-weight:800;letter-spacing:0.08em;color:rgba(255,255,255,0.7);"></div>
-        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.102 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
+        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.104 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
       </div>
     </div>
   </aside>
@@ -14645,6 +14645,37 @@ function pgSeedFromLast(st) {
   st.order = Array.isArray(so) && so.length ? so.slice() : null;
   st.seeded = Object.keys(st.overrides).length > 0;
   st.seedFrom = st.seeded ? prev : null;
+  // v7.10.104 (Richard 2026-12-22, option A): on a Word template the next draft starts from the last release's
+  // Word FILE — edits made in Word carry into the next release; Revert drops back to a fresh fill.
+  st.carry = !st.draft && prev && +prev.template_id === +st.templateId && prev.docx_path && pgWordTemplate() ? prev : null;
+  st.noCarry = false;
+}
+function pgCarryKeys(m) {   // the keys that say a draft's file descends from an issued release (kept through Word and Focus edits)
+  return m && m.carried_from ? { carried_from: m.carried_from, carried_release: m.carried_release, carried_ref: m.carried_ref, summary: m.summary, release_date: m.release_date } : {};
+}
+function pgCarryMeta(prev) {   // what the carried copy of an issued file records (the keys pgEditedDocxTake writes, as far as known)
+  const c = prev.content_json || {}, ed = c.edited_docx || {};
+  return { name: prev.docx_name || 'proposal.docx', size: ed.size || null, at: prev.issued_at || null, by: prev.issued_by || prev.owner_id || null, by_name: '',
+    template_id: +prev.template_id, template_file: c.word_template ? c.word_template.path : null, fingerprint: c.fingerprint || ed.fingerprint || null, snapshot_id: c.snapshot_id == null ? null : c.snapshot_id,
+    valid_until: prev.valid_until || null, release_date: prev.issued_at ? String(prev.issued_at).slice(0, 10) : null, summary: prev.change_summary || (+prev.release_no === 1 ? 'Original Issue' : ''),
+    placeholders_left: 0, carried_from: prev.id, carried_release: +prev.release_no || 1, carried_ref: prev.proposal_ref || '' };
+}
+// Copy the last release's file onto the new draft as its edited file (pgEnsureDraft). A failure is not fatal:
+// the draft stands as a fresh fill and the state line says the copy failed.
+async function pgCarryCopy(st, d, prev) {
+  try {
+    const resp = await fetch(await pgFilesUrl('proposal', prev.id));
+    if (!resp.ok) throw new Error('the file store answered ' + resp.status);
+    const blob = await resp.blob(); if (!blob.size) throw new Error('the file is empty');
+    const meta = Object.assign(pgCarryMeta(prev), { size: blob.size });
+    const file = new File([blob], meta.name, { type: PG_DOCX_MIME });
+    const signed = await pgFilesSign('proposal_document', d.id, file);
+    if (MOCK) _mockFileBlobs.set(signed.path, blob); else await _putWithProgress(signed.uploadUrl, file, () => {});
+    const content = Object.assign({}, d.content_json || {}, { edited_docx: meta });
+    await api('proposal_documents', 'PATCH', { docx_path: signed.path, docx_name: file.name, content_json: content, updated_at: new Date().toISOString() }, 'id=eq.' + d.id, { prefer: 'return=minimal' });
+    d.docx_path = signed.path; d.docx_name = file.name; d.content_json = content;
+    st.carryFailed = null;
+  } catch (e) { st.carryFailed = e.message; showStatus('The Word file of release ' + pgRel3(prev.release_no || 1) + ' could not be copied onto the new draft (' + e.message + ') — the draft is a fresh fill', 'error'); }
 }
 // v7.10.100: the versions are read with the release columns (sql/add_proposal_releases.sql), else without them,
 // else (v7.10.58) without the docx columns too — each absence answers 42703 and the next read leaves the column out.
@@ -15450,6 +15481,7 @@ function renderProposalTab() {
       : 'No active proposal template. Create one under Admin → Proposal Builder → Proposal Templates.');
   }
   setTimeout(pgFillPreview, 0);
+  setTimeout(() => pgDavWatch(pgState), 0);   // v7.10.103: while the draft is open in Word, follow the row for its save
   const wordTpl = pgWordTemplate();   // v7.10.58: a template carrying a .docx prints from the Word file
   const secs = wordTpl ? pgWordSections() : pgSections();
   const dlLocked = !!(wordTpl && pgDownloadLock());   // v7.10.96: downloaded for editing — only the three choices remain
@@ -15535,7 +15567,7 @@ async function pgOfferTemplateDuration(id) {
 // the wording that went out last time, which is what the tab has been showing (pgSeedFromLast): those
 // ticks and text are stored with the new draft here, so the draft holds exactly what was on screen.
 // Single-flight: two quick ticks make one draft and store its starting rows once.
-function pgEnsureDraft() {
+function pgEnsureDraft(opts) {   // opts.skipCarry: the caller writes its own file onto the draft (pgEditedKeep)
   const st = pgState;
   if (st.draft && !st.seeded) return Promise.resolve(st.draft);
   if (!st.draftP) st.draftP = (async () => {
@@ -15545,6 +15577,8 @@ function pgEnsureDraft() {
           owner_id: currentUser.personId, created_by: currentUser.personId }, st.order ? { content_json: { section_order: st.order.slice() } } : {}));
         st.draft = r[0];
         st.docs.unshift(st.draft);
+        const carry = st.carry; st.carry = null;
+        if (carry && !st.noCarry && !(opts && opts.skipCarry) && pgWordTemplate()) await pgCarryCopy(st, st.draft, carry);   // v7.10.104
       }
       if (st.seeded) {
         const rows = Object.entries(st.overrides).map(([k, o]) => ({ document_id: st.draft.id, section_key: k, included: o.included !== false, body_override: o.body == null ? null : o.body }));
@@ -15590,7 +15624,7 @@ async function pgDiscardDraft() {
   const st = pgState, d = st.draft;
   if (!d) return;
   const prev = st.docs.find(x => x.status === 'issued') || st.docs.find(x => x.status === 'superseded' || x.status === 'withdrawn');
-  const back = prev && +prev.template_id === +st.templateId ? 'the sections and text of ' + prev.proposal_ref + ' v' + prev.version : 'the plain template';
+  const back = prev && +prev.template_id === +st.templateId ? (prev.docx_path && pgWordTemplate() ? 'the Word file of ' + prev.proposal_ref + ' release ' + pgRel3(prev.release_no || 1) : 'the sections and text of ' + prev.proposal_ref + ' v' + prev.version) : 'the plain template';
   const dl = pgDownloadLock() ? d.content_json.download : null;   // v7.10.96: the third choice after a download
   if (!await confirmDialog({ title: dl ? 'Discard all changes and revert to original' : 'Discard draft', message: (dl ? 'Delete this draft entirely, including the download of ' + String(dl.at || '').slice(0, 10) + ' and anything edited in Word from it. ' : '') + 'Drop every change made on this draft' + (pgEditedDocx() ? ' — the edited Word file "' + pgEditedDocx().name + '" with them —' : '') + ' and go back to ' + back + '?', confirmLabel: 'Discard', danger: true })) return;
   try {
@@ -15772,7 +15806,7 @@ async function pgIssue() {
       summary = String(a).trim();
       if (!summary) showStatus('The summary is needed', 'error');
     }
-    st.issuingSummary = summary;
+    st.issuingSummary = summary; st.issuingRelease = null;
     if (!here()) throw new Error('another quote was opened — nothing was issued');
     pgBusyOn('Preparing…');
     const d = await pgEnsureDraft();
@@ -15789,6 +15823,7 @@ async function pgIssue() {
     const first = wordTpl ? pgWordRender(ctx, wordTpl, edited) : pgRenderDocument(ctx);
     const content = pgBuildContent(ctx, first);
     if (edited) content.edited_docx = Object.assign({}, edited.meta, { name: edited.name });   // the issued version says it went out as the user's file
+    content.fingerprint = edited && edited.meta.fingerprint ? edited.meta.fingerprint : pbLivePricing().fingerprint;   // v7.10.104: what the next release's carried file is judged against
     // A Word proposal is built once BEFORE the number is assigned, and its place in the bucket signed —
     // a template that cannot be read or filled, or a proxy that cannot sign, stops here with nothing numbered.
     if (wordTpl) pgBusyOn('Building the Word file…');
@@ -16563,6 +16598,15 @@ function pgDocxMergeXml(xml, resolve, unknown) {
   });
   return out + xml.slice(last);
 }
+// v7.10.104: the release-management fields the fill writes are wrapped in HIDDEN bookmarks
+// (_FocusF_<field>_<n>, one pair round the paragraph per field), so a later stamp of the SAME file
+// (pgDocxStampEdited on a carried or edited file) can find exactly the paragraph a field was written in —
+// two fields that print the same text (the release date and the initial release date of release 001) are
+// then told apart. Word keeps a hidden bookmark through a save, as the draft-page one proved.
+const PG_FIELD_BOOKMARKS = new Set(['proposal.ref', 'proposal.release', 'proposal.release_date', 'proposal.initial_release_date', 'proposal.summary', 'proposal.valid_until', 'quote.valid_until', 'release.no', 'release.date', 'release.summary']);
+const PG_FIELD_BM = '_FocusF_';
+const _pgBm = { id: 1, n: 0 };   // the next bookmark id in the part being filled (pgDocxBmBase), the name counter across the file
+function pgDocxBmBase(xml) { let b = 0; xml.replace(/<w:bookmarkStart\b[^>]*\sw:id="(\d+)"/g, (m, n) => { b = Math.max(b, +n); return m; }); _pgBm.id = b + 1; }
 function pgDocxMergeParagraph(pXml, resolve, unknown) {
   const runs = []; const re = /<w:t(\s[^>]*)?>([^<]*)<\/w:t>|<w:t(\s[^>]*)?\/>/g; let m, text = '';
   while ((m = re.exec(pXml))) { const t = m[2] != null ? _xmlUnesc(m[2]) : ''; runs.push({ start: m.index, end: m.index + m[0].length, off: text.length, text: t }); text += t; }
@@ -16575,29 +16619,92 @@ function pgDocxMergeParagraph(pXml, resolve, unknown) {
     if (text[m.index - 1] === '{' || text[m.index + m[0].length] === '}') continue;
     const key = m[1] ? m[1].toLowerCase() : m[2]; let v = resolve(key);
     if (v === undefined) { if (unknown) unknown.add(key); continue; }
-    edits.push({ a: m.index, b: m.index + m[0].length, v: String(v == null ? '' : v) });
+    edits.push({ a: m.index, b: m.index + m[0].length, v: String(v == null ? '' : v), key });
   }
   if (!edits.length) return pXml;
   // Apply from the back: the run holding the token's first character takes the value and the
   // tail of the run holding its last character; the runs between (and that tail) are emptied.
+  // v7.10.104: a release-management field's value is remembered on its run (`fields`: offset and length
+  // in `out`) so the output can give it a run of its own inside a hidden bookmark.
   edits.reverse().forEach(e => {
     const i = runs.findIndex(r => e.a >= r.off && e.a < r.off + r.len);
     let j = runs.findIndex(r => e.b - 1 >= r.off && e.b - 1 < r.off + r.len);
     if (i < 0) return; if (j < 0) j = i;
     const head = runs[i].out.slice(0, e.a - runs[i].off);
     const tail = runs[j].out.slice(e.b - runs[j].off);
+    const moved = (runs[j].fields || []).filter(f => f.at >= e.b - runs[j].off).map(f => ({ key: f.key, at: head.length + e.v.length + (f.at - (e.b - runs[j].off)), len: f.len }));   // later fields, after this token
+    runs[i].fields = (i === j ? [] : (runs[i].fields || []).filter(f => f.at < e.a - runs[i].off)).concat(moved);
+    if (j !== i) runs[j].fields = [];
+    if (PG_FIELD_BOOKMARKS.has(e.key)) runs[i].fields.push({ key: e.key, at: head.length, len: e.v.length });
     runs[i].out = head + e.v + (j === i ? tail : '');
     for (let k = i + 1; k <= j; k++) runs[k].out = k === j ? tail : '';
     // keep the offsets honest for the (earlier) edits still to come: they sit before e.a
     runs[i].len = runs[i].out.length; for (let k = i + 1; k <= j; k++) runs[k].len = runs[k].out.length;
   });
-  let out = '', last = 0;
+  const wr = pgXmlOuter(pXml, 'w:r');   // the runs' own elements, for a field value's run of its own
+  const tNode = t => '<w:t xml:space="preserve">' + _xmlEsc(t).replace(/\n/g, '</w:t><w:br/><w:t xml:space="preserve">') + '</w:t>';
+  let out = '', last = 0, fallback = [];
   runs.forEach(r => {
-    if (r.out === r.text) return;
-    out += pXml.slice(last, r.start) + '<w:t xml:space="preserve">' + _xmlEsc(r.out).replace(/\n/g, '</w:t><w:br/><w:t xml:space="preserve">') + '</w:t>';
-    last = r.end;
+    if (r.out === r.text && !(r.fields || []).length) return;
+    const fs = (r.fields || []).filter(f => f.len > 0).sort((x, y) => x.at - y.at);
+    const R = fs.length ? wr.find(x => x.start < r.start && x.end > r.end) : null;
+    if (!R) {   // no field here, or the text node is not inside a run: the paragraph-level bookmark stands in
+      fs.forEach(f => fallback.push(f.key));
+      out += pXml.slice(last, r.start) + tNode(r.out); last = r.end;
+      return;
+    }
+    const rOpen = /^<w:r(?:\s[^>]*)?>/.exec(R.xml)[0], rpr = pgXmlOuter(R.xml, 'w:rPr', rOpen.length)[0];
+    const rPr = rpr && rpr.start === rOpen.length ? rpr.xml : '';
+    const before = pXml.slice(R.start, r.start), after = pXml.slice(r.end, R.end);   // the run's own tag, rPr and anything beside the text node
+    let x = '', at = 0;
+    fs.forEach((f, n) => {
+      const head = r.out.slice(at, f.at), val = r.out.slice(f.at, f.at + f.len);
+      if (n === 0) x += before + tNode(head) + '</w:r>'; else x += rOpen + rPr + tNode(head) + '</w:r>';
+      const id = _pgBm.id++; _pgBm.n++;
+      x += '<w:bookmarkStart w:id="' + id + '" w:name="' + PG_FIELD_BM + f.key + '_' + _pgBm.n + '"/>' + rOpen + rPr + tNode(val) + '</w:r><w:bookmarkEnd w:id="' + id + '"/>';
+      at = f.at + f.len;
+    });
+    x += rOpen + rPr + tNode(r.out.slice(at)) + after;
+    out += pXml.slice(last, R.start) + x; last = R.end;
   });
-  return out + pXml.slice(last);
+  out += pXml.slice(last);
+  if (fallback.length) out = pgDocxBookmarkPara(out, fallback);
+  return out;
+}
+// Wrap a paragraph's content (after its pPr) in one hidden bookmark per field name.
+function pgDocxBookmarkPara(pXml, keys) {
+  const open = /^<w:p(?:\s[^>]*)?>/.exec(pXml); if (!open || !/<\/w:p>\s*$/.test(pXml)) return pXml;
+  let at = open[0].length;
+  if (pXml.slice(at).startsWith('<w:pPr>')) { const pp = pgXmlOuter(pXml, 'w:pPr', at)[0]; if (pp) at = pp.end; }
+  const close = pXml.lastIndexOf('</w:p>');
+  let starts = '', ends = '';
+  keys.forEach(k => { const id = _pgBm.id++; _pgBm.n++; starts += '<w:bookmarkStart w:id="' + id + '" w:name="' + PG_FIELD_BM + k + '_' + _pgBm.n + '"/>'; ends = '<w:bookmarkEnd w:id="' + id + '"/>' + ends; });
+  return pXml.slice(0, at) + starts + pXml.slice(at, close) + ends + pXml.slice(close);
+}
+// The field bookmarks in a part → [{ key, name, id, start, end, inner }] (start/end span the markers, inner is between them).
+function pgDocxFieldSpans(xml) {
+  const out = []; const re = new RegExp('<w:bookmarkStart\\b[^>]*\\sw:id="([^"]+)"[^>]*\\sw:name="' + PG_FIELD_BM + '([a-z_.]+)_[^"]*"[^>]*/>|<w:bookmarkStart\\b[^>]*\\sw:name="' + PG_FIELD_BM + '([a-z_.]+)_[^"]*"[^>]*\\sw:id="([^"]+)"[^>]*/>', 'g');
+  let m;
+  while ((m = re.exec(xml))) {
+    const id = m[1] || m[4], key = m[2] || m[3];
+    const er = new RegExp('<w:bookmarkEnd\\b[^>]*\\sw:id="' + id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '"[^>]*/>', 'g'); er.lastIndex = m.index + m[0].length;
+    const e = er.exec(xml); if (!e) continue;
+    out.push({ key, id, name: m[0], endTag: e[0], start: m.index, end: e.index + e[0].length, inner: xml.slice(m.index + m[0].length, e.index) });
+  }
+  return out;
+}
+// Replace the text of one field span: every w:t whose text is the old value becomes the new one; a span
+// whose text nodes never equal the old value but whose joined text does puts the new value in its first
+// non-empty node and empties the rest. Returns the new inner xml, or null when the old value is not there.
+function pgDocxSpanSet(inner, oldV, newV) {
+  const esc = _xmlEsc(String(oldV)), nv = _xmlEsc(String(newV));
+  let hit = 0;
+  let out = inner.replace(/(<w:t(?:\s[^>]*)?>)([^<]*)(<\/w:t>)/g, (m, a, t, z) => { if (t === esc) { hit++; return a + nv + z; } return m; });
+  if (hit) return out;
+  if (pgDocxText(inner).trim() !== String(oldV).trim()) return null;
+  let first = true;
+  out = inner.replace(/(<w:t(?:\s[^>]*)?>)([^<]*)(<\/w:t>)/g, (m, a, t, z) => { if (!t) return m; if (first) { first = false; return '<w:t xml:space="preserve">' + nv + z; } return a + z; });
+  return first ? null : out;
 }
 // The paragraphs generated for a written section: cloned from the {{write}} paragraph's formatting.
 function pgDocxParagraphsFor(text, modelPXml, bulletStyle, blank) {   // v7.10.90: blank = no text → ONE empty paragraph in the model's style (the editor's place to type)
@@ -17233,6 +17340,7 @@ function pgDocxUnmarkHdr(xml) {
 function pgDocxUnmarkSettings(s) {
   return s.replace(/<w:docVar\b[^>]*w:name="FocusNotIssued"[^>]*\/>/g, '').replace(/<w:docVars>\s*<\/w:docVars>/g, '');
 }
+const PG_DOCX_UPDATE_FIELDS = false;
 function pgDocxFill(parts, opts) {
   const unknown = new Set();
   const fields = Object.assign({}, opts.fields);
@@ -17246,6 +17354,7 @@ function pgDocxFill(parts, opts) {
     pgXmlOuter(xml, 'w:p').forEach(q => { if (q.xml.indexOf('{') >= 0 || q.xml.indexOf('}') >= 0) pgDocxOddBraces(pgDocxText(q.xml)).forEach(g => unknown.add('!' + g)); });
   };
   const an = opts.analysis, src = parts['word/document.xml'];
+  _pgBm.n = 0; pgDocxBmBase(src);   // v7.10.104: field bookmarks take ids past the part's own
   const { head, blocks, tail } = pgDocxBlocks(src);
   const bySec = {}; an.sections.forEach(s => s.blocks.forEach(i => { bySec[i] = s; }));
   const dropped = i => { const s = bySec[i]; return !!s && !opts.include.has(s.key); };
@@ -17390,7 +17499,7 @@ function pgDocxFill(parts, opts) {
     if (PG_DOCX_CORE[n]) return;
     // headers, footers and notes: merge fields, bindings cut; the file's properties: merge fields as plain text
     const paras = /<w:(?:hdr|ftr|footnotes|endnotes)[\s>]/.test(parts[n].slice(0, 6000));
-    if (paras) odd(parts[n]);
+    if (paras) { odd(parts[n]); pgDocxBmBase(parts[n]); }
     let x = paras ? pgDocxUnbind(pgDocxMergeXml(parts[n], resolve, unknown)) : pgDocxMergeText(parts[n], resolve);
     if (opts.marks && /<w:hdr[\s>]/.test(parts[n].slice(0, 6000))) x = pgDocxWatermarkHdr(x, wmIdx++);   // v7.10.96: NOT ISSUED behind every page
     if (x !== parts[n]) changed[n] = x;
@@ -17399,7 +17508,10 @@ function pgDocxFill(parts, opts) {
     const s0 = changed['word/settings.xml'] || parts['word/settings.xml'];
     if (!/w:name="FocusNotIssued"/.test(s0)) changed['word/settings.xml'] = pgDocxDocVarInsert(s0);
   }
-  if (an.hasToc && parts['word/settings.xml'] && !/<w:updateFields\b/.test(parts['word/settings.xml'])) {
+  // v7.10.104 (Richard 2026-12-22: "when the file opens, it warns me of links to other folders"): the updateFields
+  // flag made Word ask "This document contains fields that may refer to other files…" on every open. It is OFF:
+  // the contents table keeps its saved entries (pgDocxPruneToc) and its page numbers refresh with Update Field in Word.
+  if (PG_DOCX_UPDATE_FIELDS && an.hasToc && parts['word/settings.xml'] && !/<w:updateFields\b/.test(parts['word/settings.xml'])) {
     const s = changed['word/settings.xml'] || parts['word/settings.xml']; const tag = '<w:updateFields w:val="true"/>';
     // CT_Settings is a sequence: updateFields sits before the first of these that the file has.
     const anchor = ['<w:hdrShapeDefaults', '<w:footnotePr', '<w:endnotePr', '<w:compat', '<w:docVars', '<w:rsids', '<m:mathPr', '<w:attachedSchema', '<w:themeFontLang', '<w:clrSchemeMapping',
@@ -17650,13 +17762,18 @@ async function pgWordDownload() {
     const r = await plan.build(null);   // always the draft: an issued version's own file is the Word button in the history
     window._pgLastDocx = r.blob;   // the harness reads it back
     plan.st.wordDownloaded = { fingerprint: pbLivePricing().fingerprint, at: new Date().toISOString(), valid_until: pgValidUntil(), release_date: pgTodayIso() };   // what an edited copy of it would carry (pgEditedDocxTake)
-    pgSaveBlob(r.blob, r.name);
-    try { await pgDownloadRecord(plan.st); } catch (e) { showStatus('The download was not recorded on the draft: ' + e.message, 'error'); }   // v7.10.96
-    const notes = ['marked NOT ISSUED until it is uploaded back here and issued'];
+    if (pgDavAvailable()) {   // v7.10.103: Word opens the file from Focus and saves it back
+      if (btn) btn.textContent = 'Opening Word…';
+      await pgDavOpen(plan.st, r.blob, r.name, pgDavMeta(plan.st, r));
+    } else {
+      pgSaveBlob(r.blob, r.name);
+      try { await pgDownloadRecord(plan.st); } catch (e) { showStatus('The download was not recorded on the draft: ' + e.message, 'error'); }   // v7.10.96
+    }
+    const notes = [pgDavAvailable() ? 'marked NOT ISSUED until it is saved back from Word (Ctrl+S) or uploaded, and issued' : 'marked NOT ISSUED until it is uploaded back here and issued'];
     if (plan.state.label) notes.push(plan.state.label + ' (the red DRAFT page says so)');
     if (r.unknown.length) notes.push(r.unknown.length + ' placeholder' + (r.unknown.length > 1 ? 's' : '') + ' left as typed: ' + r.unknown.map(pgDocxTokenLabel).join(', '));
-    showStatus('Word file built' + (notes.length ? ' — ' + notes.join(' · ') : ''), notes.length ? 'error' : 'success');
-  } catch (e) { showStatus('Could not build the Word file: ' + e.message, 'error'); }
+    showStatus((pgDavAvailable() ? 'Word is opening the proposal' : 'Word file built') + (notes.length ? ' — ' + notes.join(' · ') : ''), r.unknown.length ? 'error' : 'success');
+  } catch (e) { showStatus('Could not ' + (pgDavAvailable() ? 'open the proposal in Word' : 'build the Word file') + ': ' + e.message, 'error'); }
   const b2 = document.getElementById('pg-word-btn'); if (b2) { b2.disabled = false; b2.textContent = 'Edit in Word'; }
   renderQuoteEditor();   // v7.10.96: the tab now shows the three choices
 }
@@ -18403,7 +18520,10 @@ async function pgAttachDocx(file) {
 // again: an edited file is never carried forward.
 const PG_DRAFT_NOTICE_MARK = '_FocusDraftNotice';   // the hidden bookmark round the draft page (_pgNoticeSection)
 function pgEditedDocx() {   // the draft's edited file, or null
-  const d = pgState.draft;
+  const st = pgState, d = st.draft;
+  if (!d && st.carry && !st.noCarry && pgWordTemplate()) {   // v7.10.104: no draft yet — the last release's file, which the draft will start from
+    const c = st.carry; return { path: c.docx_path, name: c.docx_name || 'proposal.docx', meta: pgCarryMeta(c), docId: c.id, virtual: true };
+  }
   if (!d || !d.docx_path || !pgWordTemplate()) return null;
   const meta = (d.content_json && d.content_json.edited_docx) || {};
   return { path: d.docx_path, name: d.docx_name || 'edited proposal.docx', meta, docId: d.id };
@@ -18414,8 +18534,10 @@ function pgEditedState(ed) {
   ed = ed || pgEditedDocx(); if (!ed) return { why: '' };
   const tpl = pgWordTemplate();
   if (ed.meta.template_id && tpl && +ed.meta.template_id !== +tpl.id) return { why: 'the edited Word file was made on another template — remove it, or choose that template again' };
-  const moved = !!(ed.meta.fingerprint && ed.meta.fingerprint !== pbLivePricing().fingerprint);
-  return { moved, why: moved ? 'the quote\'s figures changed since the edited Word file was uploaded — download the Word file again, edit it and replace this one, or remove it' : '' };
+  let moved = !!(ed.meta.fingerprint && ed.meta.fingerprint !== pbLivePricing().fingerprint);
+  if (!ed.meta.fingerprint && ed.meta.carried_from && ed.meta.snapshot_id != null && pgState.snapshot && +pgState.snapshot.id !== +ed.meta.snapshot_id) moved = true;   // v7.10.104: an older release recorded no fingerprint — a recalculation since says the figures moved
+  const carried = !!ed.meta.carried_from;
+  return { moved, why: moved ? (carried ? 'the quote\'s figures changed since release ' + pgRel3(ed.meta.carried_release || 1) + ' went out — edit the figures in Word (Edit in Word), or press Revert to start from a fresh fill' : 'the quote\'s figures changed since the edited Word file was uploaded — download the Word file again, edit it and replace this one, or remove it') : '' };
 }
 function _pgContentWithout(d, key) { const c = Object.assign({}, (d && d.content_json) || {}); delete c[key]; return c; }
 function pgEditedDocxPick() {
@@ -18450,7 +18572,7 @@ async function pgEditedDocxTake(file) {
   if (pbQ !== q || pgState !== st) { done(); return; }
   try {
     const meta = { name: file.name, size: file.size, at: new Date().toISOString(), by: currentUser.personId, by_name: currentUser.name || '', template_id: +tpl.id, template_file: tpl.docx_path,
-      fingerprint: live.fingerprint, snapshot_id: st.snapshot ? st.snapshot.id : null, valid_until: (dl && dl.valid_until) || pgValidUntil(), release_date: (dl && dl.release_date) || pgTodayIso(), draft_page: draftPage, placeholders_left: left.length };
+      fingerprint: live.fingerprint, snapshot_id: st.snapshot ? st.snapshot.id : null, valid_until: (dl && dl.valid_until) || pgValidUntil(), release_date: (dl && dl.release_date) || pgTodayIso(), draft_page: draftPage, placeholders_left: left.length, ...pgCarryKeys((pgEditedDocx() || {}).meta || dl || null) };
     const d = await pgEditedKeep(file, meta, pct => { const b = document.getElementById('pg-edited-btn'); if (b) b.textContent = 'Uploading… ' + pct + '%'; });
     showStatus('Edited Word file kept with draft v' + d.version + ' — Issue will number it as it is', 'success');
   } catch (e) { showStatus('Could not keep the file: ' + e.message, 'error'); }
@@ -18460,7 +18582,7 @@ async function pgEditedDocxTake(file) {
 // Keep a Word file as the draft's edited file (the upload, then the two columns and content_json.edited_docx).
 // The one writer for "Replace with my edited file" and for the editor's Save (v7.10.85).
 async function pgEditedKeep(file, meta, onPct) {
-  const d = await pgEnsureDraft();
+  const d = await pgEnsureDraft({ skipCarry: true });
   const signed = await pgFilesSign('proposal_document', d.id, file);
   if (MOCK) _mockFileBlobs.set(signed.path, file); else await _putWithProgress(signed.uploadUrl, file, onPct || (() => {}));
   const content = Object.assign({}, d.content_json || {}, { edited_docx: meta });
@@ -18470,7 +18592,16 @@ async function pgEditedKeep(file, meta, onPct) {
 }
 async function pgEditedDocxRemove() {
   const st = pgState, ed = pgEditedDocx(); if (!ed) return;
-  if (!await confirmDialog({ title: 'Remove the edited Word file', message: 'Go back to filling the template from the sections and text on this tab? "' + ed.name + '" is dropped from this draft.', confirmLabel: 'Remove', danger: true })) return;
+  const carried = ed.meta && ed.meta.carried_from;
+  if (!await confirmDialog({ title: carried ? 'Start from a fresh fill' : 'Remove the edited Word file', message: carried
+      ? 'Start this release from a fresh fill of the template (the sections and text on this tab, the quote\'s figures as they stand) instead of the Word file of release ' + pgRel3(ed.meta.carried_release || 1) + '? Edits made in Word for that release are not carried over.'
+      : 'Go back to filling the template from the sections and text on this tab? "' + ed.name + '" is dropped from this draft.', confirmLabel: carried ? 'Fresh fill' : 'Remove', danger: true })) return;
+  if (ed.virtual) {   // v7.10.104: no draft yet — make it, without the copy
+    try { st.noCarry = true; await pgEnsureDraft(); showStatus('This release starts from a fresh fill of the template', 'success'); }
+    catch (e) { st.noCarry = false; showStatus('Could not start the draft: ' + e.message, 'error'); }
+    if (pgState === st) renderQuoteEditor();
+    return;
+  }
   try {
     const content = _pgContentWithout(st.draft, 'edited_docx');
     await api('proposal_documents', 'PATCH', { docx_path: null, docx_name: null, content_json: content, updated_at: new Date().toISOString() }, 'id=eq.' + st.draft.id, { prefer: 'return=minimal' });
@@ -18491,16 +18622,18 @@ function pgToolbarHtml(wordTpl, dlLocked) {
     : '<button class="btn btn-secondary" id="pg-reset-btn"' + dis('No draft yet — nothing to reset') + '>Reset</button>';
   if (!wordTpl) return '<div class="pg-toolbar"><button class="btn btn-primary" onclick="pgPrint()">Print / Save PDF</button>' + pgIssueButton() + reset + '</div>';
   const ed = pgEditedDocx(), d = pgState.draft, rec = d && d.content_json && d.content_json.download, m = ed && ed.meta || {};
-  const lockWhy = 'Downloaded for editing in Word — upload the Word edit, or Revert, first';
+  const dav = rec && rec.dav;   // v7.10.103: the draft is open in Word, which saves straight back
+  const lockWhy = dav ? 'Open in Word — save there (Ctrl+S), or upload the Word edit, or Revert, first' : 'Downloaded for editing in Word — upload the Word edit, or Revert, first';
   let b = '<div class="pg-toolbar">';
   if (dlLocked) {
-    b += '<button class="btn btn-primary" id="pg-upload-btn" onclick="pgDownloadReplaceAsk()" title="Upload the Word file you edited — it becomes the draft Focus will issue">Upload Word edit</button>' +
+    b += (dav ? '<button class="btn btn-primary" id="pg-word-btn" onclick="pgDavReopen()" title="Open the same file in Word again — what you save there lands back here">Open in Word again</button>' : '') +
+      '<button class="btn ' + (dav ? 'btn-secondary' : 'btn-primary') + '" id="pg-upload-btn" onclick="pgDownloadReplaceAsk()" title="Upload the Word file you edited — it becomes the draft Focus will issue">Upload Word edit</button>' +
       '<button class="btn btn-secondary" id="pg-edit-btn"' + dis(lockWhy) + '>Edit in Focus</button>' +
       '<button class="btn btn-secondary" id="pg-issue-btn"' + dis(lockWhy) + '>Issue</button>' +
       '<button class="btn btn-secondary" id="pg-revert-btn" onclick="pgDownloadRevert()" title="Put the draft back as it stood before the download — nothing edited in Word is kept">Revert</button>';
   } else {
     b += '<button class="btn btn-primary" id="pg-word-btn" onclick="' + (ed ? 'pgEditInWord()' : 'pgWordDownload()') + '" title="' +
-        (ed ? 'Download the kept file to edit it in Word; upload it back here when done' : 'Fill the Word template with this quote and download it to edit in Word (marked NOT ISSUED until uploaded back and issued)') + '">Edit in Word</button>' +
+        (ed ? 'Open the kept file in Word — what you save there lands back here' : 'Fill the Word template with this quote and open it in Word — what you save there lands back here (marked NOT ISSUED until issued)') + '">Edit in Word</button>' +
       (ed ? '<button class="btn btn-secondary" id="pg-edited-btn" onclick="pgEditedDocxPick()" title="Replace the kept file with another Word upload">Upload Word edit</button>' : '') +
       '<button class="btn btn-secondary" id="pg-edit-btn" onclick="pgEditorOpen()" title="View and edit this proposal\'s Word file inside Focus: headings, text, bold / italic / underline, bullets">Edit in Focus</button>' +
       pgIssueButton() +
@@ -18512,13 +18645,25 @@ function pgToolbarHtml(wordTpl, dlLocked) {
   let state = '', warn = false;
   if (dlLocked) {
     const moved = rec.fingerprint && rec.fingerprint !== pbLivePricing().fingerprint;
-    state = '<strong>Downloaded for editing</strong> on ' + pbEsc(String(rec.at || '').slice(0, 10)) + (rec.by_name ? ' by ' + pbEsc(rec.by_name) : '') +
-      '. The file carries a NOT ISSUED watermark and a red draft page; only a file uploaded back here can be issued.' +
-      (moved ? ' <strong>The quote\'s figures have changed since that download</strong> — an upload of it carries the old figures.' : '');
+    state = dav
+      ? '<strong>Open in Word</strong> since ' + pbEsc(String(rec.at || '').slice(0, 10)) + (rec.by_name ? ' (' + pbEsc(rec.by_name) + ')' : '') +
+        '. Save in Word (Ctrl+S) and the file lands here by itself — this tab follows within a few seconds. The file carries a NOT ISSUED watermark and a red draft page until it is issued. ' +
+        'Word did not open? <a href="#" onclick="event.preventDefault(); pgDavDownloadInstead()">Download the file instead</a> and bring it back with Upload Word edit.' +
+        (moved ? ' <strong>The quote\'s figures have changed since it was opened</strong> — the file in Word carries the old figures.' : '')
+      : '<strong>Downloaded for editing</strong> on ' + pbEsc(String(rec.at || '').slice(0, 10)) + (rec.by_name ? ' by ' + pbEsc(rec.by_name) : '') +
+        '. The file carries a NOT ISSUED watermark and a red draft page; only a file uploaded back here can be issued.' +
+        (moved ? ' <strong>The quote\'s figures have changed since that download</strong> — an upload of it carries the old figures.' : '');
     warn = true;
+  } else if (ed && m.carried_from) {   // v7.10.104: the last release's file, carried into this draft
+    const es = pgEditedState(ed);
+    state = '<strong>Starting from release ' + pgRel3(m.carried_release || 1) + '\'s Word file</strong> "' + pbEsc(ed.name) + '"' + (m.release_date ? ' (issued ' + pbEsc(String(m.release_date).slice(0, 10)) + ')' : '') +
+      ' — what went out, edits included. Edit it in Word or in Focus; Issue numbers it as release ' + pgRel3(pgReleaseNo()) + ' and moves the Document Control fields on. A changed figure or section must be edited in Word, or press Revert to start from a fresh fill.' +
+      (es.why ? ' <strong>' + pbEsc(es.why.charAt(0).toUpperCase() + es.why.slice(1)) + '</strong>' : '') +
+      (pgState.carryFailed ? ' <strong>The copy of the file failed (' + pbEsc(pgState.carryFailed) + ').</strong>' : '');
+    warn = !!es.why;
   } else if (ed) {
     const es = pgEditedState(ed);
-    state = (m.edited_in_focus ? '<strong>Edited in Focus</strong>' : '<strong>Edited Word file</strong> "' + pbEsc(ed.name) + '"' + (m.size ? ' · ' + _fmtBytes(m.size) : '') + (m.at ? ' uploaded' : '')) +
+    state = (m.edited_in_focus ? '<strong>Edited in Focus</strong>' : m.edited_in_word ? '<strong>Saved from Word</strong> "' + pbEsc(ed.name) + '"' + (m.size ? ' · ' + _fmtBytes(m.size) : '') + (m.word_saves > 1 ? ' · ' + m.word_saves + ' saves' : '') : '<strong>Edited Word file</strong> "' + pbEsc(ed.name) + '"' + (m.size ? ' · ' + _fmtBytes(m.size) : '') + (m.at ? ' uploaded' : '')) +
       (m.at ? ' on ' + pbEsc(String(m.at).slice(0, 10)) : '') + (m.by_name ? ' by ' + pbEsc(m.by_name) : '') +
       '. Issue numbers this file as it is; the sections below no longer apply to it.' +
       (es.why ? ' <strong>' + pbEsc(es.why.charAt(0).toUpperCase() + es.why.slice(1)) + '</strong>' : '');
@@ -18528,18 +18673,36 @@ function pgToolbarHtml(wordTpl, dlLocked) {
 }
 // Edit in Word on a draft that already holds an edited file: hand the KEPT file to the browser and record the
 // download, so the tab locks to Upload / Revert / Reset until the Word edit comes back (as a fresh fill does).
+// v7.10.104: a kept file without the NOT ISSUED marks (the last release's file, carried into this draft) gets
+// them back before it goes out for editing — the watermark in every header and the hidden document variable
+// the upload check looks for (pgEditedDocxTake). The red draft page is not added: the stamp copes without it.
+async function pgDocxRemark(blob) {
+  let docx; try { docx = await pgDocxOpen(blob); } catch (e) { return blob; }
+  const sx = docx.parts['word/settings.xml'];
+  if (!sx || /FocusNotIssued/.test(sx)) return blob;   // marked already, or no settings part to mark
+  const changed = {}; let i = 0;
+  Object.keys(docx.parts).forEach(n => { if (/^word\/header\d*\.xml$/.test(n)) { const x = pgDocxWatermarkHdr(docx.parts[n], ++i); if (x !== docx.parts[n]) changed[(docx.actual && docx.actual[n]) || n] = x; } });
+  changed[(docx.actual && docx.actual['word/settings.xml']) || 'word/settings.xml'] = pgDocxDocVarInsert(sx);
+  return await pgZipWrite(docx.entries, changed);
+}
 async function pgEditInWord() {
   const st = pgState, ed = pgEditedDocx(); if (!ed) return pgWordDownload();
   const btn = document.getElementById('pg-word-btn'); if (btn) { btn.disabled = true; btn.textContent = 'Fetching…'; }
   try {
     const resp = await fetch(await pgFilesUrl('proposal', ed.docId));
     if (!resp.ok) throw new Error('the file store answered ' + resp.status);
-    const blob = await resp.blob();
+    let blob = await resp.blob();
     if (pgState !== st) return;
+    if (ed.meta && ed.meta.carried_from) blob = await pgDocxRemark(blob);   // v7.10.104
     window._pgLastDocx = blob;
-    pgSaveBlob(blob, ed.name);
-    try { await pgDownloadRecord(st); } catch (e) { showStatus('The download was not recorded on the draft: ' + e.message, 'error'); }
-    showStatus('"' + ed.name + '" downloaded for editing in Word — upload it back here when done', 'info');
+    if (pgDavAvailable()) {   // v7.10.103
+      await pgDavOpen(st, blob, ed.name, Object.assign({}, ed.meta || {}, { fingerprint: pbLivePricing().fingerprint }));
+      showStatus('Word is opening "' + ed.name + '" — save in Word (Ctrl+S) and it lands back here by itself', 'info');
+    } else {
+      pgSaveBlob(blob, ed.name);
+      try { await pgDownloadRecord(st); } catch (e) { showStatus('The download was not recorded on the draft: ' + e.message, 'error'); }
+      showStatus('"' + ed.name + '" downloaded for editing in Word — upload it back here when done', 'info');
+    }
   } catch (e) { showStatus('Could not fetch the edited file: ' + e.message, 'error'); }
   finally { const b2 = document.getElementById('pg-word-btn'); if (b2) { b2.disabled = false; b2.textContent = 'Edit in Word'; } }
   if (pgState === st) renderQuoteEditor();
@@ -18556,7 +18719,7 @@ function pgDownloadLock() {
   const ed = pgEditedDocx();
   return !ed || String(rec.at || '') > String((ed.meta && ed.meta.at) || '');
 }
-async function pgDownloadRecord(st) {
+async function pgDownloadRecord(st, extra) {
   const d = await pgEnsureDraft();
   if (pgState !== st) return;
   const prevRec = d.content_json && d.content_json.download, ed = pgEditedDocx();
@@ -18566,11 +18729,90 @@ async function pgDownloadRecord(st) {
     const rows = await apiGet('proposal_document_sections', 'document_id=eq.' + d.id + '&select=section_key,included,body_override');
     pre = { sections: rows || [], order: st.order ? st.order.slice() : null, edited: ed ? { meta: ed.meta, docx_path: d.docx_path, docx_name: d.docx_name } : null };
   }
-  const rec = { at: new Date().toISOString(), by: currentUser.personId, by_name: currentUser.name || '', fingerprint: pbLivePricing().fingerprint, valid_until: pgValidUntil(), pre };
+  const rec = Object.assign({ at: new Date().toISOString(), by: currentUser.personId, by_name: currentUser.name || '', fingerprint: pbLivePricing().fingerprint, valid_until: pgValidUntil(), pre }, extra || {});
   const content = Object.assign({}, d.content_json || {}, { download: rec });
   await api('proposal_documents', 'PATCH', { content_json: content, updated_at: rec.at }, 'id=eq.' + d.id, { prefer: 'return=minimal' });
   d.content_json = content; d.updated_at = rec.at;
 }
+// ── Open in Word (v7.10.103) ──
+// A browser cannot start Word or read the disk, so the draft is opened FROM Focus and saved BACK to it:
+// the marked copy goes into the bucket as before, the proxy signs a WebDAV address for it
+// (POST /files { action: 'dav' }, 12 hours, one draft), the download record keeps that address under
+// `dav`, and the browser hands Word the link ms-word:ofe|u|<address>. Ctrl+S in Word PUTs the file to
+// the proxy, which stores it on the draft row exactly as Upload Word edit does (edited_docx with
+// edited_in_word and the token id); while the lock stands this tab polls the row (pgDavWatch) and
+// redraws the moment the save lands. Mock mode and a database without the proxy route fall back to
+// the download. What stays with the user: Windows asks once whether to open Microsoft Word, and Word
+// shows its Protected View bar on a file from the internet until the site is trusted once per PC.
+const PG_DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const PG_DAV_POLL_MS = 6000;
+let _pgDavTimer = null;
+function pgDavAvailable() { return !MOCK && !window._pgDavOff; }
+function pgDavMeta(st, r) {   // what an edited copy of this build carries (the keys pgEditedDocxTake writes, less name / size / at / by)
+  const tpl = pgWordTemplate(), dl = st.wordDownloaded || {};
+  return { template_id: tpl ? +tpl.id : null, template_file: tpl ? tpl.docx_path : null, fingerprint: dl.fingerprint || pbLivePricing().fingerprint, snapshot_id: st.snapshot ? st.snapshot.id : null,
+    valid_until: dl.valid_until || pgValidUntil(), release_date: dl.release_date || pgTodayIso(), placeholders_left: r && r.unknown ? r.unknown.length : 0 };
+}
+async function pgDavOpen(st, blob, name, meta) {
+  const d = await pgEnsureDraft();
+  if (pgState !== st) return null;
+  const file = new File([blob], name, { type: PG_DOCX_MIME });
+  const signed = await pgFilesSign('proposal_document', d.id, file);
+  await _putWithProgress(signed.uploadUrl, file, () => {});
+  const r = await api('files', 'POST', { action: 'dav', owner_id: d.id, path: signed.path, file_name: name });
+  if (!r || !r.ok) throw new Error((r && r.error) || 'the proxy gave no Word address');
+  const dav = { t: r.t, url: r.url, name: r.name || name, path: signed.path, expires: r.expires, meta: meta || {} };
+  await pgDownloadRecord(st, { dav });
+  if (pgState !== st) return dav;
+  pgDavLaunch(dav.url);
+  return dav;
+}
+function pgDavLaunch(url) {   // the ms-word: link: Word opens the address for editing; the page stays
+  const a = document.createElement('a'); a.href = 'ms-word:ofe|u|' + url; a.style.display = 'none';
+  document.body.appendChild(a); a.click(); setTimeout(() => a.remove(), 2000);
+}
+function pgDavRecord() { const d = pgState.draft, rec = d && d.content_json && d.content_json.download; return rec && rec.dav ? rec : null; }
+function pgDavReopen() {
+  const rec = pgDavRecord(); if (!rec) return;
+  if (rec.dav.expires && rec.dav.expires < new Date().toISOString()) { showStatus('That Word link has expired (12 hours) — press Revert and Edit in Word again', 'error'); return; }
+  pgDavLaunch(rec.dav.url); showStatus('Opening in Word… save there (Ctrl+S) and the file lands back here', 'info');
+}
+async function pgDavDownloadInstead() {   // Word did not open: the same marked file to the browser's downloads, for Upload Word edit later
+  const rec = pgDavRecord(); if (!rec) return;
+  try {
+    const resp = await fetch(rec.dav.url); if (!resp.ok) throw new Error('the proxy answered ' + resp.status);
+    pgSaveBlob(await resp.blob(), rec.dav.name);
+    showStatus('"' + rec.dav.name + '" downloaded — edit it in Word and bring it back with Upload Word edit', 'info');
+  } catch (e) { showStatus('Could not download the file: ' + e.message, 'error'); }
+}
+// While the lock stands, the draft row is read every few seconds (silently) for a save from Word.
+function pgDavWatch(st) {
+  if (_pgDavTimer) { clearTimeout(_pgDavTimer); _pgDavTimer = null; }
+  const rec = st === pgState ? pgDavRecord() : null;
+  if (!rec || !pgDownloadLock() || !pgDavAvailable()) return;
+  if (rec.dav.expires && rec.dav.expires < new Date().toISOString()) return;
+  _pgDavTimer = setTimeout(() => pgDavPoll(st), PG_DAV_POLL_MS);
+}
+async function pgDavPoll(st) {
+  _pgDavTimer = null;
+  if (pgState !== st || !st.draft) return;
+  try {
+    const rows = await api('proposal_documents', 'GET', null, 'id=eq.' + st.draft.id + '&select=docx_path,docx_name,content_json,updated_at', { silent: true });
+    if (pgState !== st) return;
+    const row = rows && rows[0], ed = row && row.content_json && row.content_json.edited_docx, rec = pgDavRecord();
+    const local = st.draft.content_json && st.draft.content_json.edited_docx;
+    if (row && ed && ed.edited_in_word && rec && ed.dav_t === rec.dav.t && (!local || local.at !== ed.at)) {
+      Object.assign(st.draft, { docx_path: row.docx_path, docx_name: row.docx_name, content_json: row.content_json, updated_at: row.updated_at });
+      _pgEditedOpenCache = null;
+      const t = new Date(ed.at), hm = isNaN(t.getTime()) ? '' : ' at ' + String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0');
+      showStatus('Saved from Word' + hm + ' — "' + ed.name + '" is now the draft Focus will issue', 'success');
+      renderQuoteEditor();   // the lock lifts; renderProposalTab's pgDavWatch then stops the polling
+      return;
+    }
+  } catch (_e) { /* a blip: the next poll tries again */ }
+  pgDavWatch(st);
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && _pgDavTimer) { clearTimeout(_pgDavTimer); _pgDavTimer = null; pgDavPoll(pgState); } });
 async function pgDownloadReplaceAsk() {
   if (!await confirmDialog({ title: 'Replace with my upload', message: 'Upload the Word file you edited. It becomes the draft Focus will issue: Issue numbers it as it is, removes the NOT ISSUED watermark and the red draft page, and the sections and text on this tab no longer apply to it.', confirmLabel: 'Choose the file' })) return;
   pgEditedDocxPick();
@@ -18611,8 +18853,17 @@ async function pgEditedPlan(ed) {
   const nameFor = ref => ((ref ? ref + ' ' : 'DRAFT v' + (st.draft ? st.draft.version : pgNextVersion()) + ' ') + client).replace(/[\\/:*?"<>|]+/g, '-').trim() + '.docx';
   const build = async (ref, validUntil) => {
     if (!ref) return { blob, unknown: [], name: nameFor(null), fields: {}, sections: [] };
-    const r = pgDocxStampEdited(docx, { ref, validUntil: validUntil ? pgFmtDate(validUntil) : '', draftValidUntil: ed.meta.valid_until ? pgFmtDate(ed.meta.valid_until) : '',
-      summary: st.issuingSummary || '', releaseDate: pgFmtDate(pgTodayIso()), draftReleaseDate: ed.meta.release_date ? pgFmtDate(ed.meta.release_date) : '' });   // v7.10.100
+    const m = ed.meta, vu = validUntil ? pgFmtDate(validUntil) : '', dvu = m.valid_until ? pgFmtDate(m.valid_until) : '', today = pgFmtDate(pgTodayIso()), drd = m.release_date ? pgFmtDate(m.release_date) : '';
+    const relNo = pgRel3(st.issuingRelease || pgReleaseNo()), summary = st.issuingSummary || '';
+    // v7.10.104: the fields the file was filled with → the figures of this release, by their bookmarks
+    const fields = { 'proposal.valid_until': [dvu, vu], 'quote.valid_until': [dvu, vu], 'proposal.release_date': [drd, today] };
+    let revision = null;
+    if (m.carried_from) {   // the previous release's file: its release number, summary and Revision History row move on
+      const prevNo = pgRel3(m.carried_release || 1);
+      fields['proposal.release'] = [prevNo, relNo]; fields['proposal.summary'] = [m.summary || '', summary];
+      revision = { no: [prevNo, relNo], date: [drd, today], summary: [m.summary || '', summary] };
+    } else { fields['proposal.summary'] = [PG_RELEASE_SUMMARY_PENDING, summary]; fields['release.summary'] = [PG_RELEASE_SUMMARY_PENDING, summary]; fields['release.date'] = [drd, today]; }
+    const r = pgDocxStampEdited(docx, { ref, validUntil: vu, draftValidUntil: dvu, summary, releaseDate: today, draftReleaseDate: drd, fields, revision });   // v7.10.100 / v7.10.104
     return { blob: await pgZipWrite(docx.entries, r.changed), unknown: [], name: nameFor(ref), fields: {}, sections: [], stamped: r };
   };
   return { q, st, ctx, tpl, fields: {}, sections: [], state: { label: '' }, build, edited: ed };
@@ -18624,18 +18875,50 @@ async function pgEditedPlan(ed) {
 // fixed. Only w:t text is touched: markup, pictures and fields stay as Word saved them. Returns
 // { changed, refs, page, dates } — the counts say what was found.
 function pgDocxStampEdited(docx, o) {
-  const changed = {}, counts = { refs: 0, page: false, dates: 0, marks: 0 };
+  const changed = {}, counts = { refs: 0, page: false, dates: 0, marks: 0, fields: 0, revrow: 0 };
   const inText = (xml, fn) => xml.replace(/(<w:t(?:\s[^>]*)?>)([^<]*)(<\/w:t>)/g, (m, a, t, z) => a + fn(t) + z);
+  // v7.10.104: fields found by their bookmarks are refreshed exactly, and the text rules below then leave them alone.
+  const found = new Set();
+  const byBookmarks = (xml, allowRow) => {
+    const fields = o.fields || {};
+    const put = (x, sp, inner) => x.slice(0, sp.start) + sp.name + inner + sp.endTag + x.slice(sp.end);
+    if (allowRow && o.revision && !counts.revrow) {   // a carried file: the previous release's Revision History row, cloned for this one
+      const sp = pgDocxFieldSpans(xml).find(x => x.key === 'release.no' && pgDocxText(x.inner).trim() === String(o.revision.no[0]));
+      let trS = sp ? xml.lastIndexOf('<w:tr', sp.start) : -1;
+      while (trS >= 0 && !/^<w:tr[\s>]/.test(xml.slice(trS, trS + 6))) trS = xml.lastIndexOf('<w:tr', trS - 1);
+      const trE = sp ? xml.indexOf('</w:tr>', sp.end) : -1;
+      if (sp && trS >= 0 && trE > sp.end && xml.slice(trS, trE).indexOf('<w:tbl>') < 0) {
+        const row = xml.slice(trS, trE + 7); let clone = row;
+        pgDocxFieldSpans(row).reverse().forEach(x => {
+          const pair = x.key === 'release.no' ? o.revision.no : x.key === 'release.date' ? o.revision.date : x.key === 'release.summary' ? o.revision.summary : null;
+          const inner = pair ? pgDocxSpanSet(x.inner, pair[0], pair[1]) : null;
+          clone = put(clone, Object.assign({}, x, { name: x.name.replace(/w:name="([^"]*)"/, (m, nm) => 'w:name="' + nm + 'c"') }), inner == null ? x.inner : inner);   // its own bookmark names
+        });
+        let bid = 0; xml.replace(/<w:bookmarkStart\b[^>]*\sw:id="(\d+)"/g, (m, n) => { bid = Math.max(bid, +n); return m; });
+        clone = clone.replace(/(<w:bookmark(?:Start|End)\b[^>]*\sw:id=")(\d+)(")/g, (m, a, n, z) => a + (bid + 1 + (+n)) + z);   // ids past the part's highest
+        xml = xml.slice(0, trE + 7) + clone + xml.slice(trE + 7);
+        counts.revrow = 1;
+      }
+    }
+    pgDocxFieldSpans(xml).reverse().forEach(x => {   // from the back, so earlier offsets hold
+      const pair = fields[x.key]; if (!pair || pair[0] === pair[1]) return;
+      if (counts.revrow && /^release\./.test(x.key) && !/c"/.test(x.name)) return;   // the earlier releases' rows keep their own figures
+      const inner = pgDocxSpanSet(x.inner, pair[0], pair[1]); if (inner == null) return;
+      xml = put(xml, x, inner);
+      found.add(x.key); counts.fields++;
+    });
+    return xml;
+  };
   const stamp = t => {
     let u = t;
     if (o.ref) u = u.replace(/\bDRAFT\b/g, () => { counts.refs++; return _xmlEsc(o.ref); });
-    if (o.validUntil && o.draftValidUntil && o.validUntil !== o.draftValidUntil && u.indexOf(_xmlEsc(o.draftValidUntil)) >= 0) { u = u.split(_xmlEsc(o.draftValidUntil)).join(_xmlEsc(o.validUntil)); counts.dates++; }
+    if (!found.has('proposal.valid_until') && o.validUntil && o.draftValidUntil && o.validUntil !== o.draftValidUntil && u.indexOf(_xmlEsc(o.draftValidUntil)) >= 0) { u = u.split(_xmlEsc(o.draftValidUntil)).join(_xmlEsc(o.validUntil)); counts.dates++; }
     // v7.10.100: the Revision History row the fill wrote for this release — its summary placeholder and its date
     if (o.summary && u.indexOf(_xmlEsc(PG_RELEASE_SUMMARY_PENDING)) >= 0) { u = u.split(_xmlEsc(PG_RELEASE_SUMMARY_PENDING)).join(_xmlEsc(o.summary)); counts.summary = (counts.summary || 0) + 1; }
-    if (o.releaseDate && o.draftReleaseDate && o.releaseDate !== o.draftReleaseDate && u.indexOf(_xmlEsc(o.draftReleaseDate)) >= 0) { u = u.split(_xmlEsc(o.draftReleaseDate)).join(_xmlEsc(o.releaseDate)); counts.dates++; }
+    if (!found.has('proposal.release_date') && !found.has('release.date') && o.releaseDate && o.draftReleaseDate && o.releaseDate !== o.draftReleaseDate && u.indexOf(_xmlEsc(o.draftReleaseDate)) >= 0) { u = u.split(_xmlEsc(o.draftReleaseDate)).join(_xmlEsc(o.releaseDate)); counts.dates++; }
     return u;
   };
-  let doc = docx.parts['word/document.xml'];
+  let doc = byBookmarks(docx.parts['word/document.xml'], true);
   // The draft page: everything between the bookmark's two markers, markers included.
   const bs = new RegExp('<w:bookmarkStart\\b[^>]*\\sw:name="' + PG_DRAFT_NOTICE_MARK + '"[^>]*/>').exec(doc);
   if (bs) {
@@ -18658,8 +18941,8 @@ function pgDocxStampEdited(docx, o) {
     const xml = docx.parts[n]; let out;
     if (/^docProps\//i.test(n) || /Properties/.test(xml.slice(0, 400))) out = xml.replace(/>([^<>]*)</g, (m, t) => '>' + stamp(t) + '<');   // property values are element text
     else {
-      let x = xml;
-      if (/<w:hdr[\s>]/.test(xml.slice(0, 6000))) { x = pgDocxUnmarkHdr(xml); if (x !== xml) counts.marks++; }   // v7.10.96: the NOT ISSUED watermark goes
+      let x = byBookmarks(xml, false);
+      if (/<w:hdr[\s>]/.test(xml.slice(0, 6000))) { x = pgDocxUnmarkHdr(x); if (x !== xml) counts.marks++; }   // v7.10.96: the NOT ISSUED watermark goes
       out = inText(x, stamp);   // headers, footers, notes
     }
     if (out !== xml) changed[(docx.actual && docx.actual[n]) || n] = out;
@@ -19161,7 +19444,7 @@ async function pgEditorSave(download) {
     const left = pgDocxUnknownTokens(reopened.analysis).concat(reopened.unknown || []);
     const meta = { name: E.name, size: blob.size, at: now, by: currentUser.personId, by_name: currentUser.name || '', template_id: +E.tpl.id, template_file: E.tpl.docx_path,
       fingerprint: prev ? prev.fingerprint : E.fingerprint, snapshot_id: prev ? prev.snapshot_id : (st.snapshot ? st.snapshot.id : null), valid_until: prev ? prev.valid_until : E.validUntil, release_date: prev ? (prev.release_date || null) : pgTodayIso(),
-      draft_page: xml.indexOf('w:name="' + PG_DRAFT_NOTICE_MARK + '"') >= 0, placeholders_left: left.length, edited_in_focus: true, focus_edits: ((prev && prev.focus_edits) || 0) + 1 };
+      draft_page: xml.indexOf('w:name="' + PG_DRAFT_NOTICE_MARK + '"') >= 0, placeholders_left: left.length, edited_in_focus: true, focus_edits: ((prev && prev.focus_edits) || 0) + 1, ...pgCarryKeys(prev) };
     const d = await pgEditedKeep(file, meta, pct => { const s = document.getElementById('pg-ed-state'); if (s) s.textContent = 'Uploading… ' + pct + '%'; });
     E.docx = reopened; E.ed = { path: d.docx_path, name: d.docx_name, meta, docId: d.id }; E.dirty = false; E.undo = []; E.redo = [];
     E.model.blocks.forEach(b => { if (!b.locked && b.html != null) { b.orig = pgEdBlockXml(b); } });
