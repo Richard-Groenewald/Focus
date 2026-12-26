@@ -1029,7 +1029,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
     <button class="btn btn-primary" id="login-setpw-btn" style="display:none;width:100%;justify-content:center;padding:11px;" onclick="submitNewPassword()">Set Password</button>
     <div style="margin-top:8px;">
               <div class="env-label" style="font-size:13px;font-weight:800;letter-spacing:0.08em;color:var(--navy);"></div>
-              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.105 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
+              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.106 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
             </div>
     <!-- PWA install: hidden automatically when already running as the installed app -->
     <div id="pwa-install-wrap" style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px;">
@@ -1069,7 +1069,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
       </div>
       <div style="margin-top:8px;display:flex;flex-direction:column;gap:3px;align-items:flex-start;">
         <div class="env-label" style="font-size:10px;font-weight:800;letter-spacing:0.08em;color:rgba(255,255,255,0.7);"></div>
-        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.105 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
+        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.106 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
       </div>
     </div>
   </aside>
@@ -1160,7 +1160,8 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
 
     <!-- Top Tabs -->
     <div class="opp-tabs">
-      <button class="opp-tab active" onclick="switchOppTab('general', this)">General</button>
+      <button class="opp-tab" id="opp-tab-btn-contract" style="display:none;" onclick="switchOppTab('contract', this)">Contract</button>   <!-- v7.10.106: the first tab of a secured deal (oppContractRefresh) -->
+      <button class="opp-tab active" id="opp-tab-btn-general" onclick="switchOppTab('general', this)">General</button>
       <button class="opp-tab" id="opp-tab-btn-contacts" onclick="switchOppTab('opp-contacts', this)">Opportunity Contact List</button>
       <button class="opp-tab" id="opp-tab-btn-commercial" onclick="switchOppTab('commercial', this); loadProposalBuilder();">Proposal Builder</button>
       <button class="opp-tab" id="opp-tab-btn-collab" onclick="switchOppTab('collaborators', this)">Collaborators</button>
@@ -1168,6 +1169,11 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
       <button class="opp-tab" id="opp-files-tab-btn" onclick="switchOppTab('files', this)">Files</button>
       <button class="opp-tab" id="opp-plan-tab-btn" onclick="switchOppTab('plan', this)" style="display:none;">Project Plan</button>
       <button class="opp-tab" id="lost-tab" onclick="switchOppTab('lost', this)" style="display:none;">Lost</button>
+    </div>
+
+    <!-- Contract Tab (v7.10.106): a secured deal only — the contract as it stands (oppContractRender) -->
+    <div class="opp-tab-content" id="opp-tab-contract">
+      <div id="opp-contract"></div>
     </div>
 
     <!-- General Tab -->
@@ -2744,6 +2750,8 @@ function _mockSeed() {
     ],
     proposal_documents: [],
     proposal_document_sections: [],
+    deal_sites: [],          // v7.10.106
+    deal_variations: [],     // v7.10.106
   };
 }
 
@@ -6942,11 +6950,349 @@ function oppApplyWording(secured) {
   set('opp-start-date-label', secured ? 'Start Date' : 'Expected Start Date');
   const g = document.getElementById('rsg-open-btn'); if (g) g.style.display = secured ? 'none' : '';
   const pw = document.getElementById('opp-pastel-wrap'); if (pw) pw.style.display = secured ? '' : 'none';   // v7.10.55
+  const ct = document.getElementById('opp-tab-btn-contract'); if (ct) ct.style.display = secured && oppData && oppData.id ? '' : 'none';   // v7.10.106: the Contract tab
   const n = document.getElementById('pb-secured-note');
   if (n) { n.style.display = secured ? '' : 'none'; n.textContent = 'The proposals and quotes that won this ' + kind + ' — kept as history. The revenue stream is frozen; changes to the ' + kind + ' itself are made in Deal Administration.'; }
   const pa = document.getElementById('collab-presales-actions'), ta = document.getElementById('collab-team-actions');
   if (pa) pa.style.display = secured ? 'none' : 'flex';
   if (ta) ta.style.display = secured && canDelegateDelivery() && !_teamMissing ? 'flex' : 'none';
+}
+// ── The Contract tab (v7.10.106) ────────────────────────────────────────────────────────────────
+// Richard 2026-12-21: "under contracts the first tab should provide basic contract information, start and
+// finish, if variation or extension, original start. variation history to be available. contract type,
+// responsible owner for delivery, colloquial client name, site or sites, site or sites addresses. service
+// categories included in contract" → the layout (design/contract-tab-mockup.html) → his "build this".
+//
+// On a SECURED deal the first tab is **Contract** (`#opp-tab-btn-contract`, shown by oppApplyWording and
+// opened by default): six cards drawn by `oppContractRender` from `_oppContract`, which `oppContractRefresh`
+// fills in one round — the deal's sites (`deal_sites` → `sites`, sql/add_contract_tab.sql; the deal row's
+// own site while the table is absent), its variation log (`deal_variations`), the DEAL CHAIN (every deal
+// sharing this deal's master: the original contract and its extensions / variations that are deals of their
+// own), the issued proposals on the deal's quotes (their frozen pricing groups give the service categories),
+// and the lookups the page already holds. ONE edit right: `oppContractMayEdit()` = Deal Administration or the
+// delivery area `terms` (the delivery owner, a deal administrator, a `terms` delegate) — it edits the finish
+// date and notice period, adds / removes sites and keeps the variation log. Everyone who can open the deal
+// reads the tab. The sales side (client, service, stage, revenue) is untouched here.
+let _oppContract = { dealId: null, rows: [], sites: [], vars: [], chain: [], docs: [], missing: { sites: false, vars: false, notice: false }, loading: false };
+const CT_VAR_KINDS = [['variation', 'Variation'], ['extension', 'Extension'], ['escalation', 'Escalation'], ['other', 'Other change']];
+const CT_MISSING_MSG = 'needs sql/add_contract_tab.sql on this database';
+function oppContractMayEdit() { return !!(oppData && oppData.id) && (dealAdminMode || deliveryCan('terms')); }
+function ctIsMissingErr(e) { return /^404\b|PGRST205|42703|PGRST204/.test(String((e && e.message) || '')); }
+function ctDate(s) {   // "1 October 2026"
+  if (!s) return '';
+  const d = new Date(String(s).slice(0, 10) + 'T00:00:00');
+  return isNaN(d) ? String(s) : d.toLocaleDateString('en-ZA', { day: 'numeric', month: 'long', year: 'numeric' });
+}
+function ctMonthsBetween(a, b) {   // whole months from the first day of a to the last day of b
+  if (!a || !b) return null;
+  const A = new Date(String(a).slice(0, 10) + 'T00:00:00'), B = new Date(String(b).slice(0, 10) + 'T00:00:00');
+  if (isNaN(A) || isNaN(B) || B < A) return null;
+  return Math.max(0, Math.round(((B.getFullYear() - A.getFullYear()) * 12 + B.getMonth() - A.getMonth() + (B.getDate() + 1) / 30)));
+}
+function ctMoney(n) { return n == null || n === '' ? '' : 'R ' + Math.round(+n).toLocaleString('en-US').replace(/,/g, ' '); }
+function ctSiteAddr(s) {
+  if (!s) return '';
+  const lines = [s.physical_line1, s.physical_line2, s.physical_line3, s.physical_line4].filter(Boolean);
+  const tail = [s.province, s.physical_code].filter(Boolean).join(' ');
+  return [lines.join(', '), tail].filter(Boolean).join('<br>');
+}
+// The sites a contract is delivered at: the deal_sites rows joined to their site rows; the deal row's
+// own site stands in while the table is absent or empty.
+function ctDealSites() {
+  const S = _oppContract, byId = id => S.sites.find(s => +s.id === +id);
+  const out = S.rows.map(r => ({ row: r, site: byId(r.site_id), primary: !!r.is_primary })).filter(x => x.site);
+  if (!out.length && oppData && oppData.site_id) { const s = byId(oppData.site_id); if (s) out.push({ row: null, site: s, primary: true }); }
+  out.sort((a, b) => (b.primary - a.primary) || String(a.site.name || '').localeCompare(String(b.site.name || '')));
+  return out;
+}
+// The deal chain: every deal sharing this deal's master (itself included), oldest start first.
+function ctChain() {
+  const S = _oppContract, me = oppData && +oppData.id;
+  const list = S.chain.slice();
+  if (oppData && oppData.id && !list.some(d => +d.id === me)) list.push(oppData);
+  return list.sort((a, b) => String(a.start_date || '9999').localeCompare(String(b.start_date || '9999')) || (+a.id - +b.id));
+}
+function ctOriginalStart() {
+  const starts = ctChain().map(d => d.start_date).filter(Boolean).sort();
+  return starts[0] || null;
+}
+// Service categories: the frozen pricing of the latest issued proposal per quote on the deal — a post group
+// counts as the deal's service type, the line sections (uniforms, support items, site mobility) by name.
+function ctServiceCategories() {
+  const S = _oppContract, out = new Map();
+  const add = (label, n) => out.set(label, (out.get(label) || 0) + n);
+  const subName = oppData && oppData.service_sub_id ? ((allData['service_sub_all'] || allData['service_sub'] || []).find(s => +s.id === +oppData.service_sub_id) || {}).name : '';
+  const latest = new Map();   // quote id → the newest issued / superseded document
+  S.docs.forEach(d => { const k = +d.quote_id; const cur = latest.get(k); if (!cur || String(d.issued_at || '') > String(cur.issued_at || '')) latest.set(k, d); });
+  latest.forEach(d => {
+    const pr = d.pricing || (d.content_json && d.content_json.pricing) || null;
+    (pr && pr.groups || []).forEach(g => {
+      const n = (g.posts || []).length;
+      if (!n) return;
+      if (g.other || g.kind) { const sec = PB_LINE_SECTIONS.find(x => x[0] === g.kind); add(sec ? sec[1] : (g.name || 'Other'), n); }
+      else add(subName || 'Manpower posts', n);
+    });
+  });
+  if (!out.size && subName) add(subName, 0);
+  return [...out.entries()];
+}
+async function oppContractRefresh(secured) {
+  const btn = document.getElementById('opp-tab-btn-contract'), box = document.getElementById('opp-contract');
+  if (!btn || !box) return;
+  const dealId = oppData && +oppData.id;
+  if (!secured || !dealId) { btn.style.display = 'none'; box.innerHTML = ''; _oppContract.dealId = null; return; }
+  btn.style.display = '';
+  const S = _oppContract = { dealId, rows: [], sites: [], vars: [], chain: [], docs: [], missing: { sites: false, vars: false, notice: !('notice_period_days' in oppData) }, loading: true };
+  box.innerHTML = '<div style="padding:20px;color:var(--text3);">Loading…</div>';
+  const masterId = oppData.master_deal_id ? +oppData.master_deal_id : dealId;
+  const sel = 'id,name,start_date,contract_end_date,opportunity_type,parent_deal_id,master_deal_id,stage_id,owner_id,job_number,probability';
+  try {
+    const [rows, vars, chainA, chainB, quotes, sites, people] = await Promise.all([
+      api('deal_sites', 'GET', null, 'deal_id=eq.' + dealId + '&select=*', { silent: true }).catch(e => { if (ctIsMissingErr(e)) { S.missing.sites = true; return []; } throw e; }),
+      api('deal_variations', 'GET', null, 'deal_id=eq.' + dealId + '&select=*&order=effective_date.asc,id.asc', { silent: true }).catch(e => { if (ctIsMissingErr(e)) { S.missing.vars = true; return []; } throw e; }),
+      api('deals', 'GET', null, 'master_deal_id=eq.' + masterId + '&select=' + sel, { silent: true }).catch(() => []),
+      masterId !== dealId ? api('deals', 'GET', null, 'id=eq.' + masterId + '&select=' + sel, { silent: true }).catch(() => []) : Promise.resolve([]),
+      api('quote_quotes', 'GET', null, 'deal_id=eq.' + dealId + '&select=id', { silent: true }).catch(() => []),
+      oppData.org_id ? api('sites', 'GET', null, 'organisation_id=eq.' + oppData.org_id + '&select=*&order=name.asc', { silent: true }).catch(() => []) : Promise.resolve([]),
+      allData['people'] ? Promise.resolve(allData['people']) : apiGet('people', 'select=*').catch(() => []),
+    ]);
+    if (!allData['people']) allData['people'] = people;
+    // a site the deal names (or a deal_sites row points at) that is not the client's own
+    const wanted = new Set(rows.map(r => +r.site_id)); if (oppData.site_id) wanted.add(+oppData.site_id);
+    const have = new Set(sites.map(s => +s.id)); const extra = [...wanted].filter(id => !have.has(id));
+    const [more, docs] = await Promise.all([
+      extra.length ? api('sites', 'GET', null, 'id=in.(' + extra.join(',') + ')&select=*', { silent: true }).catch(() => []) : Promise.resolve([]),
+      quotes.length ? api('proposal_documents', 'GET', null, 'quote_id=in.(' + quotes.map(q => +q.id).join(',') + ')&status=in.(issued,superseded)&select=id,quote_id,status,proposal_ref,release_no,issued_at,pricing:content_json->pricing', { silent: true })
+                        .catch(() => api('proposal_documents', 'GET', null, 'quote_id=in.(' + quotes.map(q => +q.id).join(',') + ')&status=in.(issued,superseded)&select=id,quote_id,status,proposal_ref,release_no,issued_at,content_json', { silent: true }).catch(() => []))
+                    : Promise.resolve([]),
+    ]);
+    if (!oppData || +oppData.id !== dealId) return;   // another deal opened meanwhile
+    S.rows = rows; S.vars = vars; S.sites = sites.concat(more); S.docs = docs;
+    const seen = new Set(); S.chain = chainA.concat(chainB).filter(d => { if (seen.has(+d.id)) return false; seen.add(+d.id); return true; });
+  } catch (e) {
+    if (!oppData || +oppData.id !== dealId) return;
+    box.innerHTML = '<div class="opp-section" style="color:var(--red);">Could not load the contract: ' + escHtml(e.message) + '</div>';
+    S.loading = false; return;
+  }
+  S.loading = false;
+  oppContractRender();
+}
+function oppContractRender() {
+  const box = document.getElementById('opp-contract');
+  if (!box || !oppData || !oppData.id || _oppContract.dealId !== +oppData.id) return;
+  const S = _oppContract, d = oppData, edit = oppContractMayEdit();
+  const h3 = (t, right) => `<div style="display:flex;justify-content:space-between;align-items:center;padding:9px 14px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--navy);background:var(--bg);border-bottom:1px solid var(--border);font-weight:700;"><span>${t}</span><span style="font-size:11px;color:var(--text3);font-weight:400;text-transform:none;letter-spacing:0;">${right || ''}</span></div>`;
+  const card = (t, right, body, span) => `<div class="ct-card" style="border:1px solid var(--border);border-radius:8px;background:#fff;overflow:hidden;${span ? 'grid-column:span ' + span + ';' : ''}">${h3(t, right)}${body}</div>`;
+  const kv = pairs => `<div style="display:grid;grid-template-columns:130px 1fr;gap:6px 10px;padding:12px 14px;font-size:13px;">${pairs.map(([k, v, small]) => `<div style="color:var(--text3);font-size:12px;">${k}</div><div style="font-weight:600;min-width:0;">${v}${small ? `<div style="font-weight:400;color:var(--text3);font-size:11px;">${small}</div>` : ''}</div>`).join('')}</div>`;
+  const amber = t => `<span style="color:#9A3412;">${t}</span>`;
+  const tag = (t, bg, fg) => `<span class="badge" style="background:${bg};color:${fg};">${t}</span>`;
+  const kindTag = k => k === 'extension' ? tag('Extension', '#FEF3C7', '#92400E') : k === 'variation' ? tag('Variation', '#E0F2FE', '#075985') : k === 'escalation' ? tag('Escalation', '#EDE9FE', '#5B21B6') : k === 'original' ? tag('Original contract', '#DCFCE7', '#166534') : tag('Other change', '#EEF2F6', 'var(--text2)');
+  const org = (allData['organisations'] || []).find(o => +o.id === +d.org_id) || {};
+  const people = allData['people'] || [];
+  const name = id => _deliveryName(id);
+  const subs = allData['service_sub_all'] || allData['service_sub'] || [];
+  const sub = subs.find(s => +s.id === +d.service_sub_id);
+  const major = (allData['service_major'] || []).find(m => +m.id === +(d.service_major_id || (sub && sub.major_id)));
+  const revType = dealRevenueType(d, subs);
+  const region = (allData['regions'] || []).find(r => +r.id === +d.region_id), branch = (allData['branches'] || []).find(b => +b.id === +d.branch_id);
+  const chain = ctChain(), isChild = d.opportunity_type === 'extension' || d.opportunity_type === 'variation';
+  const origStart = ctOriginalStart();
+  const months = ctMonthsBetween(d.start_date, d.contract_end_date);
+  const today = new Date().toISOString().slice(0, 10);
+  const remaining = d.contract_end_date && d.contract_end_date >= today ? ctMonthsBetween(today, d.contract_end_date) : (d.contract_end_date ? 0 : null);
+  // the time bar: original start → finish, today marked
+  let bar = '';
+  if (origStart && d.contract_end_date && d.contract_end_date > origStart) {
+    const t0 = new Date(origStart).getTime(), t1 = new Date(d.contract_end_date).getTime(), tn = Date.now();
+    const pct = Math.max(0, Math.min(100, Math.round((tn - t0) / (t1 - t0) * 100)));
+    const ts = d.start_date && d.start_date > origStart ? Math.max(0, Math.min(100, Math.round((new Date(d.start_date).getTime() - t0) / (t1 - t0) * 100))) : 0;
+    bar = `<div style="grid-column:span 2;"><div style="position:relative;height:8px;background:#E5E9EE;border-radius:4px;overflow:hidden;margin:6px 0 2px;"><i style="position:absolute;left:0;top:0;height:100%;width:${pct}%;background:var(--navy);"></i>${ts ? `<i style="position:absolute;left:${ts}%;top:0;height:100%;width:2px;background:var(--red);"></i>` : ''}</div><div style="font-size:11px;color:var(--text3);">${escHtml(ppDate(origStart))}${ts ? ' — original — ' + escHtml(ppDate(d.start_date)) + ' — this ' + escHtml(d.opportunity_type) : ''} — ${escHtml(ppDate(d.contract_end_date))} · ${pct}% elapsed</div></div>`;
+  }
+  const client = card('Client', 'from the client record', kv([
+    ['Colloquial name', escHtml(org.name || '—'), 'what everyone calls them · the lists and headers use this'],
+    ['Legal name', escHtml(org.legal_name || '') || amber('not set')],
+    ['Group', (() => { const t = _orgFamilyTagText(d.org_id); const p = _ultimateParentOrg(org, allData['organisations'] || []); return p && +p.id !== +org.id ? escHtml(p.name) + ' ' + tag('↳ parent', '#EEF2F6', 'var(--text2)') : (t ? escHtml(org.name) + ' ' + tag(t.replace(/^·\s*/, ''), '#EEF2F6', 'var(--text2)') : '<span style="color:var(--text3);font-weight:400;">not part of a family</span>'); })()],
+    ['Pastel account', escHtml(d.pastel_account_no || '') || (org.account_no ? escHtml(org.account_no) + ' <span style="font-weight:400;color:var(--text3);">(client)</span>' : amber('none'))],
+    ['Client contacts', (oppContacts || []).length + ' on this ' + oppKindWord(), 'Client Contacts tab'],
+  ]));
+  const term = card('Term', edit ? `<button class="btn btn-ghost btn-sm" style="padding:0 6px;font-size:12px;" onclick="oppContractTermsEdit()" title="Finish date and notice period">✎ edit</button>` : 'delivery owner · Contract terms', kv([
+    ['Start', d.start_date ? escHtml(ctDate(d.start_date)) : amber('not set')],
+    ['Finish', d.contract_end_date ? escHtml(ctDate(d.contract_end_date)) : amber('not set'), d.contract_end_date ? (months != null ? months + ' months' : '') + (remaining != null ? ' · ' + (remaining ? remaining + ' remaining' : 'ended') : '') : ''],
+    ...(isChild || chain.length > 1 ? [['Original start', origStart ? escHtml(ctDate(origStart)) : amber('not known'), chain.length > 1 ? 'the first contract in this chain of ' + chain.length : 'this is an ' + escHtml(d.opportunity_type) + ' with no linked original']] : []),
+    ['Notice period', S.missing.notice ? `<span style="font-weight:400;color:var(--text3);">${CT_MISSING_MSG}</span>` : (d.notice_period_days != null ? d.notice_period_days + ' days' : amber('not set'))],
+  ]).replace(/<\/div>$/, bar + '</div>'));
+  const typeCard = card('Type and ownership', '', kv([
+    ['Contract type', (revType === 'project' ? tag('Project', '#DCFCE7', '#166534') : tag('Contract', '#DCFCE7', '#166534')) + ' ' + (revType ? tag(revType === 'project' ? 'Project revenue' : 'Annuity', 'var(--khaki, #C3B091)', 'var(--navy)') : amber('revenue type not set')), 'from the service type\'s revenue stream'],
+    ['Service family', escHtml(major ? major.name : '') || amber('not set')],
+    ['Service type', escHtml(sub ? sub.name : '') || amber('not set')],
+    ['Delivery owner', d.delivery_owner_id ? escHtml(name(d.delivery_owner_id)) : amber('not set'), d.delivery_handover_at ? 'handed over ' + escHtml(ppDate(d.delivery_handover_at)) : ''],
+    ['Sales owner', escHtml(name(d.owner_id)) || '—'],
+    ['Delivery region', (region ? escHtml(region.name) : amber('not set')) + (branch ? ' · ' + escHtml(branch.name) + ' branch' : '')],
+    ['Job number', escHtml(d.job_number || '') || amber('none')],
+  ]));
+  const ds = ctDealSites();
+  const sitesBody = ds.length
+    ? `<table style="width:100%;border-collapse:collapse;font-size:12.5px;"><thead><tr>${['Site', 'Address', 'Province', ''].map(t => `<th style="text-align:left;background:var(--bg);color:var(--text2);font-size:11px;text-transform:uppercase;letter-spacing:.04em;padding:7px 12px;border-bottom:1px solid var(--border);">${t}</th>`).join('')}</tr></thead><tbody>${ds.map(x => `<tr><td style="padding:8px 12px;border-bottom:1px solid #EEF1F4;vertical-align:top;"><b>${escHtml(x.site.name || '')}</b>${x.primary ? '<br><span style="font-size:11px;color:var(--text3);">primary</span>' : ''}${x.row && x.row.note ? '<br><span style="font-size:11px;color:var(--text3);">' + escHtml(x.row.note) + '</span>' : ''}</td><td style="padding:8px 12px;border-bottom:1px solid #EEF1F4;vertical-align:top;">${ctSiteAddr(x.site) ? ctSiteAddr(x.site).replace(/^(.*)$/, s => s) : amber('no address on the site record')}</td><td style="padding:8px 12px;border-bottom:1px solid #EEF1F4;vertical-align:top;">${escHtml(x.site.province || '')}</td><td style="padding:8px 12px;border-bottom:1px solid #EEF1F4;vertical-align:top;text-align:right;white-space:nowrap;">${edit && x.row && !S.missing.sites ? (x.primary ? '' : `<button class="btn btn-ghost btn-sm" style="font-size:11px;" onclick="oppContractSitePrimary(${+x.row.id})">Make primary</button> `) + `<button class="btn btn-ghost btn-sm" style="font-size:11px;color:var(--red);" onclick="oppContractSiteRemove(${+x.row.id})">Remove</button>` : ''}</td></tr>`).join('')}</tbody></table>`
+    : `<div style="padding:14px;font-size:13px;color:#9A3412;">No site on this ${oppKindWord()} yet.</div>`;
+  const sitesRight = S.missing.sites ? `one site per ${oppKindWord()} — more sites ${CT_MISSING_MSG}` : (edit ? `<button class="btn btn-ghost btn-sm" style="padding:0 6px;font-size:12px;" onclick="oppContractSiteAdd()">+ Add site</button>` : 'addresses from the site record');
+  const sitesCard = card('Sites', sitesRight, sitesBody, 2);
+  const cats = ctServiceCategories();
+  const catsCard = card('Service categories in this ' + oppKindWord(), '', `<div style="padding:12px 14px;font-size:13px;">${cats.length ? cats.map(([label, n]) => `<span style="display:inline-block;margin:2px 4px 2px 0;padding:3px 9px;border:1px solid var(--navy);border-radius:12px;font-size:12px;">${n ? `<b style="background:var(--khaki, #C3B091);color:var(--navy);padding:0 6px;border-radius:8px;margin-right:4px;font-size:11px;">${n}</b>` : ''}${escHtml(label)}</span>`).join('') : amber('no service type and no issued proposal on this ' + oppKindWord())}<div style="font-size:11px;color:var(--text3);margin-top:8px;">${S.docs.length ? 'counted from the issued proposals on this ' + oppKindWord() + ' (posts per post group, lines per section) · Proposals and Quotes tab' : 'the service type from the General tab; no issued proposal on this ' + oppKindWord() + ' to count from'}</div></div>`);
+  // history: the chain's deals (the original and the extensions that are deals) and the hand-kept log
+  const hist = [];
+  chain.forEach((c, i) => {
+    const kind = i === 0 && !c.parent_deal_id ? 'original' : (c.opportunity_type === 'variation' ? 'variation' : 'extension');
+    hist.push({ date: c.start_date || '', kind, what: escHtml(c.name || '') + (+c.id === +d.id ? ' ' + tag('this ' + oppKindWord(), 'var(--navy)', '#fff') : ''), ref: escHtml(c.job_number || ''), monthly: '', change: '', term: (c.start_date ? escHtml(ppDate(c.start_date)) : '?') + ' – ' + (c.contract_end_date ? escHtml(ppDate(c.contract_end_date)) : '?'), by: escHtml(name(c.owner_id)), deal: +c.id !== +d.id ? +c.id : null, secured: dealIsSecuredStage(c.stage_id), stage: c.stage_id });
+  });
+  S.vars.forEach(v => hist.push({ date: v.effective_date || '', kind: v.kind, what: escHtml(v.description || ''), ref: escHtml(v.reference || ''), monthly: ctMoney(v.monthly_after), change: v.monthly_change != null ? `<span style="color:${+v.monthly_change < 0 ? '#991B1B' : '#166534'};">${+v.monthly_change > 0 ? '+ ' : ''}${ctMoney(v.monthly_change)}</span>` : '', term: v.term_start || v.term_end ? (v.term_start ? escHtml(ppDate(v.term_start)) : '?') + ' – ' + (v.term_end ? escHtml(ppDate(v.term_end)) : '?') : 'unchanged', by: escHtml(name(v.created_by)), varId: +v.id }));
+  hist.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  const stageName = id => ((allData['stages'] || []).find(s => +s.id === +id) || {}).name || '';
+  const th = t => `<th style="text-align:left;background:var(--bg);color:var(--text2);font-size:11px;text-transform:uppercase;letter-spacing:.04em;padding:7px 12px;border-bottom:1px solid var(--border);">${t}</th>`;
+  const td = (t, extra) => `<td style="padding:8px 12px;border-bottom:1px solid #EEF1F4;vertical-align:top;${extra || ''}">${t}</td>`;
+  const histBody = hist.length
+    ? `<table style="width:100%;border-collapse:collapse;font-size:12.5px;"><thead><tr>${['Date', 'What', 'Reference', 'Monthly', 'Change', 'Term', 'By', ''].map(th).join('')}</tr></thead><tbody>${hist.map(r => `<tr>${td(r.date ? escHtml(ppDate(r.date)) : amber('no date'), 'white-space:nowrap;')}${td(kindTag(r.kind) + ' ' + r.what + (r.deal != null && !r.secured ? ' ' + tag(escHtml(stageName(r.stage) || 'open'), '#FEF3C7', '#92400E') : ''))}${td(r.ref)}${td(r.monthly, 'white-space:nowrap;')}${td(r.change, 'white-space:nowrap;')}${td(r.term, 'white-space:nowrap;')}${td(r.by)}${td(r.deal != null ? `<button class="btn btn-ghost btn-sm" style="font-size:11px;" onclick="openOpportunity(${r.deal})">Open →</button>` : (r.varId && edit ? `<button class="btn btn-ghost btn-sm" style="font-size:11px;" onclick="oppContractVarEdit(${r.varId})">Edit</button>` : ''), 'text-align:right;white-space:nowrap;')}</tr>`).join('')}</tbody></table>`
+    : `<div style="padding:14px;font-size:13px;color:var(--text3);">Nothing recorded yet.</div>`;
+  const histRight = S.missing.vars ? `a variation log ${CT_MISSING_MSG}` : (edit ? `<button class="btn btn-ghost btn-sm" style="padding:0 6px;font-size:12px;" onclick="oppContractVarEdit(null)">+ Variation order</button>` : 'extensions that are deals of their own are read from the deal chain');
+  const histCard = card('Variation and extension history', histRight, histBody, 3);
+  box.innerHTML = `<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;" class="ct-grid">${client}${term}${typeCard}${sitesCard}${catsCard}${histCard}</div>`;
+}
+// Finish date and notice period — the contract terms this tab edits (the dates on the General tab stay).
+async function oppContractTermsEdit() {
+  if (!oppContractMayEdit()) { showStatus('Only the delivery owner, a terms delegate or a deal administrator changes the contract terms', 'error'); return; }
+  const d = oppData, S = _oppContract;
+  showModal(`
+    <div class="modal-overlay" onmousedown="if(event.target===this)this._md=Date.now()" onclick="if(event.target===this&&Date.now()-this._md<300)closeModal()">
+      <div class="modal" style="width:440px;">
+        <div class="modal-header"><div class="modal-title">Contract term</div><button class="modal-close" onclick="closeModal()">×</button></div>
+        <div class="modal-body">
+          <div style="font-size:12px;color:var(--text3);margin-bottom:10px;">Start ${escHtml(ctDate(d.start_date) || 'not set')} — change it on the General tab.</div>
+          <div class="form-group"><label class="form-label">Finish</label><input type="date" id="ct-finish" class="form-control" value="${escAttr(d.contract_end_date || '')}" style="max-width:200px;"></div>
+          <div class="form-group"><label class="form-label">Notice period (days)</label><input type="number" id="ct-notice" class="form-control" min="0" step="1" value="${d.notice_period_days != null ? escAttr(String(d.notice_period_days)) : ''}" style="max-width:120px;" ${S.missing.notice ? 'disabled title="' + CT_MISSING_MSG + '"' : ''}>${S.missing.notice ? '<div style="font-size:11px;color:#9A3412;margin-top:4px;">The notice period ' + CT_MISSING_MSG + '.</div>' : ''}</div>
+        </div>
+        <div class="modal-footer"><button class="btn btn-secondary" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="oppContractTermsSave()">Save</button></div>
+      </div></div>`);
+}
+async function oppContractTermsSave() {
+  const d = oppData, S = _oppContract;
+  const finish = (document.getElementById('ct-finish') || {}).value || null;
+  const nRaw = (document.getElementById('ct-notice') || {}).value;
+  if (finish && d.start_date && finish < d.start_date) { showStatus('The finish date is before the start date', 'error'); return; }
+  const payload = { contract_end_date: finish };
+  if (!S.missing.notice) {
+    if (nRaw === '' || nRaw == null) payload.notice_period_days = null;
+    else { const n = Math.round(+nRaw); if (!(n >= 0)) { showStatus('The notice period is a number of days, 0 or more', 'error'); return; } payload.notice_period_days = n; }
+  }
+  try {
+    const r = await api('deals', 'PATCH', payload, 'id=eq.' + d.id + '&select=*');
+    Object.assign(oppData, (r && r[0]) || payload);
+    _oppAutoSavedAny = true;
+    closeModal(); oppContractRender(); showStatus('Contract term saved');
+  } catch (e) { showStatus('Not saved: ' + e.message, 'error'); }
+}
+// Sites: add one of the client's sites (or any site, searched by name), make it primary, remove it.
+async function oppContractSiteAdd() {
+  if (!oppContractMayEdit()) return;
+  const S = _oppContract, on = new Set(ctDealSites().map(x => +x.site.id));
+  const choices = S.sites.filter(s => !on.has(+s.id) && s.active !== false);
+  showModal(`
+    <div class="modal-overlay" onmousedown="if(event.target===this)this._md=Date.now()" onclick="if(event.target===this&&Date.now()-this._md<300)closeModal()">
+      <div class="modal" style="width:480px;">
+        <div class="modal-header"><div class="modal-title">Add a site to this ${escHtml(oppKindWord())}</div><button class="modal-close" onclick="closeModal()">×</button></div>
+        <div class="modal-body">
+          ${choices.length ? `<div class="form-group"><label class="form-label">Site</label><select id="ct-site" class="form-control">${choices.map(s => `<option value="${+s.id}">${escHtml(s.name)}${s.province ? ' · ' + escHtml(s.province) : ''}</option>`).join('')}</select></div>`
+                           : `<div style="font-size:13px;color:#9A3412;">Every site on record for this client is already on the ${escHtml(oppKindWord())}.</div>`}
+          <div class="form-group"><label class="form-label">Note (optional)</label><input id="ct-site-note" class="form-control" placeholder="e.g. added by variation VO-01"></div>
+          <div style="font-size:11px;color:var(--text3);">A site not on record yet is created under Site Admin → Sites first, on the client.</div>
+        </div>
+        <div class="modal-footer"><button class="btn btn-secondary" onclick="closeModal()">Cancel</button>${choices.length ? '<button class="btn btn-primary" onclick="oppContractSiteSave()">Add</button>' : ''}</div>
+      </div></div>`);
+}
+async function oppContractSiteSave() {
+  const S = _oppContract, siteId = +((document.getElementById('ct-site') || {}).value || 0);
+  if (!siteId) return;
+  const note = ((document.getElementById('ct-site-note') || {}).value || '').trim() || null;
+  const ds = ctDealSites();
+  try {
+    // the deal row's own site stands in while the table holds no row: write it first so it stays primary
+    const first = ds.filter(x => !x.row && x.site).map(x => ({ deal_id: oppData.id, site_id: +x.site.id, is_primary: true, added_by: currentUser.personId }));
+    const rows = await api('deal_sites', 'POST', first.concat([{ deal_id: oppData.id, site_id: siteId, is_primary: !ds.length, note, added_by: currentUser.personId }]), 'select=*');
+    S.rows = S.rows.concat(rows || []);
+    if (!ds.length) { await api('deals', 'PATCH', { site_id: siteId }, 'id=eq.' + oppData.id); oppData.site_id = siteId; }
+    closeModal(); oppContractRender(); showStatus('Site added');
+  } catch (e) { showStatus('Not added: ' + (ctIsMissingErr(e) ? 'more sites ' + CT_MISSING_MSG : e.message), 'error'); }
+}
+async function oppContractSitePrimary(rowId) {
+  if (!oppContractMayEdit()) return;
+  const S = _oppContract, row = S.rows.find(r => +r.id === +rowId); if (!row) return;
+  try {
+    await api('deal_sites', 'PATCH', { is_primary: false }, 'deal_id=eq.' + oppData.id + '&is_primary=eq.true');
+    await api('deal_sites', 'PATCH', { is_primary: true }, 'id=eq.' + rowId);
+    await api('deals', 'PATCH', { site_id: row.site_id }, 'id=eq.' + oppData.id);   // the deal row's site = the primary
+    S.rows.forEach(r => { r.is_primary = +r.id === +rowId; }); oppData.site_id = row.site_id;
+    oppContractRender(); showStatus('Primary site changed');
+  } catch (e) { showStatus('Not changed: ' + e.message, 'error'); }
+}
+async function oppContractSiteRemove(rowId) {
+  if (!oppContractMayEdit()) return;
+  const S = _oppContract, row = S.rows.find(r => +r.id === +rowId); if (!row) return;
+  const site = S.sites.find(s => +s.id === +row.site_id) || {};
+  if (row.is_primary && S.rows.length > 1) { showStatus('Make another site primary first', 'error'); return; }
+  if (!await confirmDialog({ title: 'Remove site', message: 'Take ' + (site.name || 'this site') + ' off this ' + oppKindWord() + '? The site record itself stays.', confirmLabel: 'Remove', danger: true })) return;
+  try {
+    await api('deal_sites', 'DELETE', null, 'id=eq.' + rowId);
+    S.rows = S.rows.filter(r => +r.id !== +rowId);
+    if (row.is_primary) { await api('deals', 'PATCH', { site_id: null }, 'id=eq.' + oppData.id); oppData.site_id = null; }
+    oppContractRender(); showStatus('Site removed');
+  } catch (e) { showStatus('Not removed: ' + e.message, 'error'); }
+}
+// The variation log: one modal adds or edits a row.
+function oppContractVarEdit(varId) {
+  if (!oppContractMayEdit()) return;
+  const S = _oppContract, v = varId ? S.vars.find(x => +x.id === +varId) : null;
+  if (varId && !v) return;
+  const val = (k, dflt) => v ? (v[k] == null ? '' : String(v[k])) : (dflt || '');
+  showModal(`
+    <div class="modal-overlay" onmousedown="if(event.target===this)this._md=Date.now()" onclick="if(event.target===this&&Date.now()-this._md<300)closeModal()">
+      <div class="modal" style="width:560px;">
+        <div class="modal-header"><div class="modal-title">${v ? 'Edit' : 'Record'} a change to this ${escHtml(oppKindWord())}</div><button class="modal-close" onclick="closeModal()">×</button></div>
+        <div class="modal-body">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px 14px;">
+            <div class="form-group"><label class="form-label">Kind</label><select id="ct-v-kind" class="form-control">${CT_VAR_KINDS.map(([k, l]) => `<option value="${k}" ${val('kind', 'variation') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+            <div class="form-group"><label class="form-label">Effective date</label><input type="date" id="ct-v-date" class="form-control" value="${escAttr(val('effective_date', new Date().toISOString().slice(0, 10)))}"></div>
+            <div class="form-group" style="grid-column:span 2;"><label class="form-label">What changed</label><input id="ct-v-desc" class="form-control" value="${escAttr(val('description'))}" placeholder="e.g. Hostel guarding added, 3 posts"></div>
+            <div class="form-group"><label class="form-label">Reference</label><input id="ct-v-ref" class="form-control" value="${escAttr(val('reference'))}" placeholder="VO-01 · P-26-SIB-GS-02"></div>
+            <div class="form-group"><label class="form-label">Monthly change (R, − for a reduction)</label><input type="number" step="0.01" id="ct-v-change" class="form-control" value="${escAttr(val('monthly_change'))}"></div>
+            <div class="form-group"><label class="form-label">Monthly after the change (R)</label><input type="number" step="0.01" id="ct-v-after" class="form-control" value="${escAttr(val('monthly_after'))}"></div>
+            <div></div>
+            <div class="form-group"><label class="form-label">New term from</label><input type="date" id="ct-v-ts" class="form-control" value="${escAttr(val('term_start'))}"></div>
+            <div class="form-group"><label class="form-label">New term to</label><input type="date" id="ct-v-te" class="form-control" value="${escAttr(val('term_end'))}"></div>
+          </div>
+          <div style="font-size:11px;color:var(--text3);">Leave the term blank when it is unchanged. An extension that is a deal of its own already shows from the deal chain.</div>
+        </div>
+        <div class="modal-footer">${v ? `<button class="btn btn-danger" style="margin-right:auto;" onclick="oppContractVarDelete(${+v.id})">Delete</button>` : ''}<button class="btn btn-secondary" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="oppContractVarSave(${v ? +v.id : 'null'})">Save</button></div>
+      </div></div>`);
+}
+async function oppContractVarSave(varId) {
+  const S = _oppContract, g = id => (document.getElementById(id) || {}).value;
+  const num = s => s === '' || s == null ? null : (isNaN(+s) ? NaN : Math.round(+s * 100) / 100);
+  const payload = { kind: g('ct-v-kind') || 'variation', effective_date: g('ct-v-date') || null, description: (g('ct-v-desc') || '').trim(), reference: (g('ct-v-ref') || '').trim() || null,
+                    monthly_change: num(g('ct-v-change')), monthly_after: num(g('ct-v-after')), term_start: g('ct-v-ts') || null, term_end: g('ct-v-te') || null };
+  if (!payload.effective_date) { showStatus('The effective date is required', 'error'); return; }
+  if (!payload.description) { showStatus('Say what changed', 'error'); return; }
+  if (Number.isNaN(payload.monthly_change) || Number.isNaN(payload.monthly_after)) { showStatus('The monthly figures are numbers', 'error'); return; }
+  if (payload.term_start && payload.term_end && payload.term_end < payload.term_start) { showStatus('The new term ends before it starts', 'error'); return; }
+  try {
+    let rows;
+    if (varId) { payload.updated_at = new Date().toISOString(); payload.updated_by = currentUser.personId; rows = await api('deal_variations', 'PATCH', payload, 'id=eq.' + varId + '&select=*'); S.vars = S.vars.map(v => +v.id === +varId ? ((rows && rows[0]) || Object.assign(v, payload)) : v); }
+    else { payload.deal_id = oppData.id; payload.created_by = currentUser.personId; rows = await api('deal_variations', 'POST', payload, 'select=*'); S.vars = S.vars.concat(rows || [Object.assign({ id: Date.now() }, payload)]); }
+    closeModal(); oppContractRender(); showStatus(varId ? 'Change updated' : 'Change recorded');
+  } catch (e) { showStatus('Not saved: ' + (ctIsMissingErr(e) ? 'the variation log ' + CT_MISSING_MSG : e.message), 'error'); }
+}
+async function oppContractVarDelete(varId) {
+  const S = _oppContract;
+  if (!await confirmDialog({ title: 'Delete this entry', message: 'Remove this entry from the history? This cannot be undone.', confirmLabel: 'Delete', danger: true })) return;
+  try { await api('deal_variations', 'DELETE', null, 'id=eq.' + varId); S.vars = S.vars.filter(v => +v.id !== +varId); closeModal(); oppContractRender(); showStatus('Entry deleted'); }
+  catch (e) { showStatus('Not deleted: ' + e.message, 'error'); }
 }
 let _teamMissing = false;   // the loaded deal_collaborators rows lack `team` (sql/add_collaborator_team.sql not run)
 const TEAM_MISSING_MSG = 'The delivery team needs sql/add_collaborator_team.sql on this database';
@@ -7058,7 +7404,7 @@ async function openNewOpportunity() {
   document.getElementById('opp-page-title').textContent = 'New Opportunity';
   oppPlanTabRefresh(false);   // v7.10.32: no plan tab on a new deal
   document.getElementById('opp-page').classList.add('active');
-  switchOppTab('general', document.querySelector('.opp-tab'));
+  switchOppTab('general', document.getElementById('opp-tab-btn-general'));
   buildRevGrid();
   await displayOwner();
   oppIdentRefresh();
@@ -7067,6 +7413,7 @@ async function openNewOpportunity() {
   oppFiles = []; _oppFilesDealId = null; _oppFilesPending = [];
   applyOppReadOnly('full'); // creator becomes the owner — always editable
   applyLegacyDn('opp');   // v7.10.16: a new deal has nothing legacy to show
+  oppContractRefresh(false);   // v7.10.106: no Contract tab on a new deal
   oppScoreLoad(null).then(oppScoreFreshStages);   // background: the score questions (a new deal's answers wait in memory for its first Save)
 }
 
@@ -7114,7 +7461,7 @@ async function openOpportunity(id, adminMode = false) {
     oppIdentRefresh();   // before the page shows: never the previous deal's client / name / type
     document.getElementById('opp-page-title').textContent = 'Edit Opportunity';
     document.getElementById('opp-page').classList.add('active');
-    switchOppTab('general', document.querySelector('.opp-tab'));
+    switchOppTab('general', document.getElementById('opp-tab-btn-general'));
     buildRevGrid();
     await displayOwner();
     // Decide edit level now that collaborators are loaded:
@@ -7144,6 +7491,8 @@ async function openOpportunity(id, adminMode = false) {
     oppApplyWording(secured);      // v7.10.54: a secured deal is a contract or a project on every label
     renderCollaborators();          // v7.10.51: the delegation chips and buttons depend on the level
     oppFilesLoad();   // background: fills the Files tab and its count
+    oppContractRefresh(secured);   // v7.10.106: the Contract tab (background), and a secured deal opens on it
+    if (secured) switchOppTab('contract', document.getElementById('opp-tab-btn-contract'));
     oppPlanTabRefresh(secured);   // v7.10.32: the Project Plan tab (background); v7.10.34: every saved deal, a draft while open
     await oppSuspensionOnOpen();
     oppScoreRefresh();   // the stage, the edit level and any suspension are settled now
@@ -7415,6 +7764,7 @@ function applyOppReadOnly(level, why) {
   // (and, v7.9.82, the Files tab's — a signed contract arrives after securing).
   page.querySelectorAll('input, select, textarea').forEach(el => {
     const inEng = (engTab && engTab.contains(el)) || (filesTab && filesTab.contains(el));
+    if (el.closest('#opp-tab-contract')) return;   // v7.10.106: the Contract tab draws its controls by its own right
     el.disabled = level !== 'full' && !((level === 'engagement' || level === 'delivery') && inEng) && !(terms && TERMS_IDS.includes(el.id));
     if (el.classList.contains('rev-past')) el.disabled = true;   // v7.9.48: past months stay read-only
   });
@@ -10482,7 +10832,7 @@ async function renderContractsPage() {
   head.innerHTML = '';
   body.innerHTML = '<tr class="empty-row"><td>Loading…</td></tr>';
   try {
-    const [stages, cats, subs, majors, orgs, sites, people] = await Promise.all([
+    const [stages, cats, subs, majors, orgs, sites, people, regions] = await Promise.all([
       apiGet('stages', 'select=*'),
       allData['stage_categories'] ? Promise.resolve(allData['stage_categories']) : apiGet('stage_categories', 'select=*'),
       apiGet('service_sub', 'select=*'),
@@ -10490,8 +10840,9 @@ async function renderContractsPage() {
       allData['organisations'] ? Promise.resolve(allData['organisations']) : apiGetAll('organisations', 'select=*'),
       allData['sites'] ? Promise.resolve(allData['sites']) : apiGetAll('sites', 'select=id,name,organisation_id'),
       allData['people'] ? Promise.resolve(allData['people']) : apiGet('people', 'select=id,first_name,last_name'),
+      allData['regions'] ? Promise.resolve(allData['regions']) : apiGet('regions', 'select=*'),   // v7.10.106: the delivery region
     ]);
-    allData['stages'] = stages; allData['stage_categories'] = cats; allData['organisations'] = orgs; allData['sites'] = sites; allData['people'] = people;
+    allData['stages'] = stages; allData['stage_categories'] = cats; allData['organisations'] = orgs; allData['sites'] = sites; allData['people'] = people; allData['regions'] = regions;
     const securedIds = stages.filter(s => dealIsSecuredStage(s.id)).map(s => +s.id);
     const deals = securedIds.length ? await apiGetAll('deals', 'stage_id=in.(' + securedIds.join(',') + ')&select=*') : [];
     const ids = deals.map(d => +d.id);
@@ -10520,6 +10871,7 @@ async function renderContractsPage() {
       return {
         d, rt, org,
         delivery: dlv ? [dlv.first_name, dlv.last_name].filter(Boolean).join(' ') : '',
+        region: (regions.find(x => +x.id === +d.region_id) || {}).name || '',   // v7.10.106: the deal's region (Richard: "add delivery region to list")
         client: org.name || '—',
         name: d.name || '—',
         site: (sites.find(s => +s.id === +d.site_id) || {}).name || '',
@@ -10563,6 +10915,7 @@ async function renderContractsPage() {
         { key: 'account',   label: 'Pastel account',    get: r => r.account },
         { key: 'owner',     label: 'Sales owner',       get: r => r.owner },
         { key: 'delivery',  label: 'Delivery owner',    get: r => r.delivery },   // v7.10.51
+        { key: 'region',    label: 'Delivery region',   get: r => r.region },     // v7.10.106
         { key: 'extension', label: 'Extension',         get: r => r.extension },
         { key: 'integrity', label: 'Integrity',         get: r => integrityText(r.d), sortGet: r => ({ none: 0, stale: 1, ok: 2 })[dealIntegrity(r.d).state] },   // v7.10.53
       ],
@@ -10578,6 +10931,7 @@ async function renderContractsPage() {
         <td>${r.account ? escHtml(r.account) + (r.accountFromOrg ? ' <span style="font-size:10px;color:var(--text3);" title="Taken from the client — not yet on the contract itself">client</span>' : '') : '<span style="color:#9A3412;font-weight:600;">none</span>'}</td>
         <td style="white-space:nowrap;">${escHtml(r.owner || '—')}</td>
         <td style="white-space:nowrap;">${r.delivery ? escHtml(r.delivery) : '<span style="color:#9A3412;">not set</span>'}</td>
+        <td style="white-space:nowrap;">${r.region ? escHtml(r.region) : '<span style="color:#9A3412;">not set</span>'}</td>
         <td style="white-space:nowrap;font-size:12px;color:var(--text2);">${escHtml(r.extension || '—')}</td>
         <td style="white-space:nowrap;">${integrityCellHtml(r.d, true)}</td>
       </tr>`,
@@ -10613,14 +10967,15 @@ function contractsExportXlsx() {
     { label: 'Pastel account', type: 'text', width: 16 },
     { label: 'Sales owner', type: 'text', width: 20 },
     { label: 'Delivery owner', type: 'text', width: 20 },
+    { label: 'Delivery region', type: 'text', width: 18 },   // v7.10.106
     { label: 'Extension', type: 'text', width: 20 },
     { label: 'Integrity', type: 'text', width: 24 },
   ];
   const data = rows.map(r => [
     r.client, groupOf(r.d.org_id), r.name, r.inFocus ? 'Yes' : '', r.site, r.rt ? r.service : 'Service type not set',
-    r.start, r.end, r.monthly, r.account, r.owner, r.delivery, r.extension, integrityText(r.d),
+    r.start, r.end, r.monthly, r.account, r.owner, r.delivery, r.region, r.extension, integrityText(r.d),
   ]);
-  const total = ['Total', '', rows.length + ' contract' + (rows.length === 1 ? '' : 's'), '', '', '', '', '', rows.reduce((t, r) => t + (+r.monthly || 0), 0), '', '', '', '', ''];
+  const total = ['Total', '', rows.length + ' contract' + (rows.length === 1 ? '' : 's'), '', '', '', '', '', rows.reduce((t, r) => t + (+r.monthly || 0), 0), '', '', '', '', '', ''];
   const filtered = rows.length !== s.rows.length;
   xlsxDownload({ filename: 'focus-contracts-' + new Date().toISOString().slice(0, 10) + '.xlsx', sheet: 'Contracts', columns, rows: data, total });
   showStatus(rows.length + ' contract' + (rows.length === 1 ? '' : 's') + ' exported' + (filtered ? ' (the filters in force applied — ' + s.rows.length + ' listed in all)' : ''));
@@ -18697,7 +19052,7 @@ async function pgEditInWord() {
     if (pgState !== st) return;
     if (ed.meta && ed.meta.carried_from) blob = await pgDocxRemark(blob);   // v7.10.104
     window._pgLastDocx = blob;
-    if (pgDavAvailable()) {   // v7.10.103
+    if (pgDavAvailable()) {   // v7.10.104
       await pgDavOpen(st, blob, ed.name, Object.assign({}, ed.meta || {}, { fingerprint: pbLivePricing().fingerprint }));
       showStatus('Word is opening "' + ed.name + '" — save in Word (Ctrl+S) and it lands back here by itself', 'info');
     } else {
@@ -24144,9 +24499,9 @@ async function saveOpportunity() {
   const stageId = document.getElementById('opp-stage-id').value;
   const ownerId = document.getElementById('opp-owner-id').value;
 
-  if (!name) { showStatus('Deal name is required', 'error'); switchOppTab('general', document.querySelector('.opp-tab')); return; }
-  if (!orgId) { showStatus('Organisation is required', 'error'); switchOppTab('general', document.querySelector('.opp-tab')); return; }
-  if (!stageId) { showStatus('Stage is required', 'error'); switchOppTab('general', document.querySelector('.opp-tab')); return; }
+  if (!name) { showStatus('Deal name is required', 'error'); switchOppTab('general', document.getElementById('opp-tab-btn-general')); return; }
+  if (!orgId) { showStatus('Organisation is required', 'error'); switchOppTab('general', document.getElementById('opp-tab-btn-general')); return; }
+  if (!stageId) { showStatus('Stage is required', 'error'); switchOppTab('general', document.getElementById('opp-tab-btn-general')); return; }
 
   // Owner: only assigners (managers/admin) see the reassign select. For everyone
   // else, keep the existing owner (edit) or default to self (new).
@@ -24207,7 +24562,7 @@ async function saveOpportunity() {
   if (+stageId === 5 && +prevStageId !== 5) payload.probability = 100;
   if (pastelReady(oppData) && (securingNow || dealIsSecuredStage(stageId))) {   // v7.10.55: the contract's Pastel number — the box, else the client's
     const pn = pastelBoxValue() || orgPastelNo(orgId);
-    if (!pn) { showStatus('Every contract must carry a Pastel account number', 'error'); switchOppTab('general', document.querySelector('.opp-tab')); return; }
+    if (!pn) { showStatus('Every contract must carry a Pastel account number', 'error'); switchOppTab('general', document.getElementById('opp-tab-btn-general')); return; }
     payload.pastel_account_no = pn;
   }
   if (securingNow && _oppDeliveryPick !== undefined && deliveryOwnerReady(oppData)) {   // v7.10.51
