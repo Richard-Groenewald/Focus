@@ -3550,11 +3550,16 @@ const ORG_DETAIL_FIELDS = [
   { key: 'physical_code',  label: 'Physical Postal Code' },
   { key: 'province',       label: 'Province', type: 'select', options: ['', 'Eastern Cape', 'Free State', 'Gauteng', 'KwaZulu-Natal', 'Limpopo', 'Mpumalanga', 'North West', 'Northern Cape', 'Western Cape'] },
   { key: 'country',        label: 'Country' },
+  { type: 'addrcopy', key: '_addr_copy' },   // v7.10.108: copy the physical (street) address to the postal address and back
   { key: 'postal_line1', label: 'Postal Address Line 1' },
   { key: 'postal_line2', label: 'Postal Address Line 2' },
   { key: 'postal_line3', label: 'Postal Address Line 3' },
   { key: 'postal_line4', label: 'Postal Address Line 4' },
   { key: 'postal_code',  label: 'Postal Postal Code' },
+  // v7.10.108: the postal address has its own province and country (sql/add_postal_province_country.sql);
+  // sinceSql = left out of the write while the rows lack the column, a typed value then refused naming the file.
+  { key: 'postal_province', label: 'Postal Province', type: 'select', options: ['', 'Eastern Cape', 'Free State', 'Gauteng', 'KwaZulu-Natal', 'Limpopo', 'Mpumalanga', 'North West', 'Northern Cape', 'Western Cape'], sinceSql: 'sql/add_postal_province_country.sql' },
+  { key: 'postal_country',  label: 'Postal Country', sinceSql: 'sql/add_postal_province_country.sql' },
 
   { type: 'section', label: 'Contact & Notes' },
   { key: 'switchboard_tel', label: 'Switchboard Tel' },
@@ -4931,7 +4936,7 @@ function renderTabbedForm(data) {
     if (!cur) { cur = { label: 'General', html: '' }; tabs.push(cur); }
     // f.default seeds NEW records only (e.g. sites.active starts ticked).
     const val = data ? (data[f.key] ?? '') : (f.default !== undefined ? f.default : (f.type === 'checkbox' ? false : ''));
-    const full = (f.type === 'textarea' || f.type === 'checkbox') ? ' style="grid-column:1/-1;"' : '';
+    const full = (f.type === 'textarea' || f.type === 'checkbox' || f.type === 'addrcopy') ? ' style="grid-column:1/-1;"' : '';
     cur.html += `<div${full}${f.clientOnly ? ' data-client-only="1"' : ''}>${renderField(f, val)}</div>`;   // v7.10.25: hidden for a grouping
   });
   // Reuse the shared lead/opportunity tab component so tabs look identical app-wide.
@@ -4969,6 +4974,23 @@ function renderTabbedForm(data) {
     });
     if (maxH) wrap.style.minHeight = maxH + 'px';
   }
+}
+
+// v7.10.108: copy the four address lines and the code from one address block to the other
+// on the open client / organisation form, with the province and country. Fills the form only — Save keeps it, Cancel drops it.
+function orgAddrCopy(from, to) {
+  const parts = ['line1', 'line2', 'line3', 'line4', 'code', 'province', 'country'];
+  let n = 0;
+  parts.forEach(p => {
+    // province and country: the physical side's fields are plain `province` / `country`, the postal side's are prefixed
+    const idOf = (side, p) => (p === 'province' || p === 'country') && side === 'physical' ? `f_${p}` : `f_${side}_${p}`;
+    const src = document.getElementById(idOf(from, p)), dst = document.getElementById(idOf(to, p));
+    if (!src || !dst) return;
+    dst.value = src.value;
+    if (src.value) n++;
+  });
+  const toName = to === 'postal' ? 'postal' : 'physical';
+  showStatus(n ? `${toName === 'postal' ? 'Postal' : 'Physical'} address copied from the ${from} address — Save to keep it` : `The ${from} address is blank; nothing to copy`, n ? 'success' : 'error');
 }
 
 function switchFormTab(i, btn) {
@@ -5056,6 +5078,14 @@ function _orgFormKindChanged(kind) {
 function renderField(f, val, locked) {
   if (f.type === 'section') {
     return `<div class="opp-section-title" style="margin:18px 0 10px;padding-top:12px;border-top:1px solid var(--border);font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:var(--navy);">${f.label}</div>`;
+  }
+  // v7.10.108: two buttons between the physical and postal address blocks on the client /
+  // organisation form. No input of its own, so saveRecord skips it (no f_<key> element).
+  if (f.type === 'addrcopy') {
+    return `<div class="form-group" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:2px 0 10px;">
+      <button type="button" class="btn btn-secondary btn-sm" onclick="orgAddrCopy('physical','postal')" title="Fill the postal address lines, code, province and country from the physical (street) address">Copy physical address to postal ↓</button>
+      <button type="button" class="btn btn-secondary btn-sm" onclick="orgAddrCopy('postal','physical')" title="Fill the physical (street) address lines, code, province and country from the postal address">Copy postal address to physical ↑</button>
+    </div>`;
   }
   const adminNote = f.adminOnly ? ' <span style="color:var(--text3);font-weight:400;">(admin only)</span>' : '';
   const label = `<label class="form-label">${f.label}${f.required ? ' <span class="lead-req-star" class="lead-req-star" style="color:var(--red)">*</span>' : ''}${adminNote}</label>`;
@@ -5858,6 +5888,12 @@ async function saveRecord(e) {
     const el = document.getElementById('f_' + f.key);
     if (!el) continue;
     if (f.skipPersist) continue; // handled separately (e.g. login_role -> user_roles)
+    // v7.10.108: a column added by a later SQL file — while the loaded rows lack it, leave it out of the
+    // write; a value typed into it is refused naming the file (mock mode has no such gap).
+    if (f.sinceSql && !MOCK && currentData.length && !currentData.some(r => f.key in r)) {
+      if (el.value) { showStatus(`${f.label} needs ${f.sinceSql} run on the database first`, 'error'); el.focus(); return; }
+      continue;
+    }
     // Password is only required on create; on edit, a blank password means "leave unchanged".
     if (editingId && f.key === 'password' && !el.value) continue;
 
