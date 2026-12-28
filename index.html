@@ -1029,7 +1029,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
     <button class="btn btn-primary" id="login-setpw-btn" style="display:none;width:100%;justify-content:center;padding:11px;" onclick="submitNewPassword()">Set Password</button>
     <div style="margin-top:8px;">
               <div class="env-label" style="font-size:13px;font-weight:800;letter-spacing:0.08em;color:var(--navy);"></div>
-              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.107 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
+              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.108 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
             </div>
     <!-- PWA install: hidden automatically when already running as the installed app -->
     <div id="pwa-install-wrap" style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px;">
@@ -1069,7 +1069,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
       </div>
       <div style="margin-top:8px;display:flex;flex-direction:column;gap:3px;align-items:flex-start;">
         <div class="env-label" style="font-size:10px;font-weight:800;letter-spacing:0.08em;color:rgba(255,255,255,0.7);"></div>
-        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.107 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
+        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.108 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
       </div>
     </div>
   </aside>
@@ -3550,6 +3550,7 @@ const ORG_DETAIL_FIELDS = [
   { key: 'physical_code',  label: 'Physical Postal Code' },
   { key: 'province',       label: 'Province', type: 'select', options: ['', 'Eastern Cape', 'Free State', 'Gauteng', 'KwaZulu-Natal', 'Limpopo', 'Mpumalanga', 'North West', 'Northern Cape', 'Western Cape'] },
   { key: 'country',        label: 'Country' },
+  { type: 'addrcopy', key: '_addr_copy' },   // v7.10.108: copy the physical (street) address to the postal address and back
   { key: 'postal_line1', label: 'Postal Address Line 1' },
   { key: 'postal_line2', label: 'Postal Address Line 2' },
   { key: 'postal_line3', label: 'Postal Address Line 3' },
@@ -4931,7 +4932,7 @@ function renderTabbedForm(data) {
     if (!cur) { cur = { label: 'General', html: '' }; tabs.push(cur); }
     // f.default seeds NEW records only (e.g. sites.active starts ticked).
     const val = data ? (data[f.key] ?? '') : (f.default !== undefined ? f.default : (f.type === 'checkbox' ? false : ''));
-    const full = (f.type === 'textarea' || f.type === 'checkbox') ? ' style="grid-column:1/-1;"' : '';
+    const full = (f.type === 'textarea' || f.type === 'checkbox' || f.type === 'addrcopy') ? ' style="grid-column:1/-1;"' : '';
     cur.html += `<div${full}${f.clientOnly ? ' data-client-only="1"' : ''}>${renderField(f, val)}</div>`;   // v7.10.25: hidden for a grouping
   });
   // Reuse the shared lead/opportunity tab component so tabs look identical app-wide.
@@ -4969,6 +4970,21 @@ function renderTabbedForm(data) {
     });
     if (maxH) wrap.style.minHeight = maxH + 'px';
   }
+}
+
+// v7.10.108: copy the four address lines and the code from one address block to the other
+// on the open client / organisation form. Fills the form only — Save keeps it, Cancel drops it.
+function orgAddrCopy(from, to) {
+  const parts = ['line1', 'line2', 'line3', 'line4', 'code'];
+  let n = 0;
+  parts.forEach(p => {
+    const src = document.getElementById(`f_${from}_${p}`), dst = document.getElementById(`f_${to}_${p}`);
+    if (!src || !dst) return;
+    dst.value = src.value;
+    if (src.value) n++;
+  });
+  const toName = to === 'postal' ? 'postal' : 'physical';
+  showStatus(n ? `${toName === 'postal' ? 'Postal' : 'Physical'} address copied from the ${from} address — Save to keep it` : `The ${from} address is blank; nothing to copy`, n ? 'success' : 'error');
 }
 
 function switchFormTab(i, btn) {
@@ -5056,6 +5072,14 @@ function _orgFormKindChanged(kind) {
 function renderField(f, val, locked) {
   if (f.type === 'section') {
     return `<div class="opp-section-title" style="margin:18px 0 10px;padding-top:12px;border-top:1px solid var(--border);font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:var(--navy);">${f.label}</div>`;
+  }
+  // v7.10.108: two buttons between the physical and postal address blocks on the client /
+  // organisation form. No input of its own, so saveRecord skips it (no f_<key> element).
+  if (f.type === 'addrcopy') {
+    return `<div class="form-group" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:2px 0 10px;">
+      <button type="button" class="btn btn-secondary btn-sm" onclick="orgAddrCopy('physical','postal')" title="Fill the postal address lines and code from the physical (street) address">Copy physical address to postal ↓</button>
+      <button type="button" class="btn btn-secondary btn-sm" onclick="orgAddrCopy('postal','physical')" title="Fill the physical (street) address lines and code from the postal address">Copy postal address to physical ↑</button>
+    </div>`;
   }
   const adminNote = f.adminOnly ? ' <span style="color:var(--text3);font-weight:400;">(admin only)</span>' : '';
   const label = `<label class="form-label">${f.label}${f.required ? ' <span class="lead-req-star" class="lead-req-star" style="color:var(--red)">*</span>' : ''}${adminNote}</label>`;
