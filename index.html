@@ -1029,7 +1029,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
     <button class="btn btn-primary" id="login-setpw-btn" style="display:none;width:100%;justify-content:center;padding:11px;" onclick="submitNewPassword()">Set Password</button>
     <div style="margin-top:8px;">
               <div class="env-label" style="font-size:13px;font-weight:800;letter-spacing:0.08em;color:var(--navy);"></div>
-              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.106 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
+              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.107 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
             </div>
     <!-- PWA install: hidden automatically when already running as the installed app -->
     <div id="pwa-install-wrap" style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px;">
@@ -1069,7 +1069,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
       </div>
       <div style="margin-top:8px;display:flex;flex-direction:column;gap:3px;align-items:flex-start;">
         <div class="env-label" style="font-size:10px;font-weight:800;letter-spacing:0.08em;color:rgba(255,255,255,0.7);"></div>
-        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.106 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
+        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.107 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
       </div>
     </div>
   </aside>
@@ -1161,6 +1161,8 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
     <!-- Top Tabs -->
     <div class="opp-tabs">
       <button class="opp-tab" id="opp-tab-btn-contract" style="display:none;" onclick="switchOppTab('contract', this)">Contract</button>   <!-- v7.10.106: the first tab of a secured deal (oppContractRefresh) -->
+      <button class="opp-tab" id="opp-tab-btn-posts" style="display:none;" onclick="switchOppTab('posts', this)">Posts</button>   <!-- v7.10.107: a manpower contract's own posts (oppScopeTabs) -->
+      <button class="opp-tab" id="opp-tab-btn-items" style="display:none;" onclick="switchOppTab('items', this)">Support items</button>
       <button class="opp-tab active" id="opp-tab-btn-general" onclick="switchOppTab('general', this)">General</button>
       <button class="opp-tab" id="opp-tab-btn-contacts" onclick="switchOppTab('opp-contacts', this)">Opportunity Contact List</button>
       <button class="opp-tab" id="opp-tab-btn-commercial" onclick="switchOppTab('commercial', this); loadProposalBuilder();">Proposal Builder</button>
@@ -1175,6 +1177,9 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
     <div class="opp-tab-content" id="opp-tab-contract">
       <div id="opp-contract"></div>
     </div>
+    <!-- Posts / Support items (v7.10.107): a manpower contract only — its own rows, from the issued proposal, changed by variation orders -->
+    <div class="opp-tab-content" id="opp-tab-posts"><div id="opp-posts"></div></div>
+    <div class="opp-tab-content" id="opp-tab-items"><div id="opp-items"></div></div>
 
     <!-- General Tab -->
     <div class="opp-tab-content active" id="opp-tab-general">
@@ -2751,6 +2756,8 @@ function _mockSeed() {
     proposal_documents: [],
     proposal_document_sections: [],
     deal_sites: [],          // v7.10.106
+    contract_posts: [],      // v7.10.107
+    contract_items: [],
     deal_variations: [],     // v7.10.106
   };
 }
@@ -7040,14 +7047,14 @@ async function oppContractRefresh(secured) {
   const btn = document.getElementById('opp-tab-btn-contract'), box = document.getElementById('opp-contract');
   if (!btn || !box) return;
   const dealId = oppData && +oppData.id;
-  if (!secured || !dealId) { btn.style.display = 'none'; box.innerHTML = ''; _oppContract.dealId = null; return; }
+  if (!secured || !dealId) { btn.style.display = 'none'; box.innerHTML = ''; _oppContract.dealId = null; oppScopeTabs(); return; }
   btn.style.display = '';
-  const S = _oppContract = { dealId, rows: [], sites: [], vars: [], chain: [], docs: [], missing: { sites: false, vars: false, notice: !('notice_period_days' in oppData) }, loading: true };
+  const S = _oppContract = { dealId, rows: [], sites: [], vars: [], chain: [], docs: [], posts: [], items: [], missing: { sites: false, vars: false, notice: !('notice_period_days' in oppData), scope: false }, loading: true };
   box.innerHTML = '<div style="padding:20px;color:var(--text3);">Loading…</div>';
   const masterId = oppData.master_deal_id ? +oppData.master_deal_id : dealId;
   const sel = 'id,name,start_date,contract_end_date,opportunity_type,parent_deal_id,master_deal_id,stage_id,owner_id,job_number,probability';
   try {
-    const [rows, vars, chainA, chainB, quotes, sites, people] = await Promise.all([
+    const [rows, vars, chainA, chainB, quotes, sites, people, cposts, citems] = await Promise.all([
       api('deal_sites', 'GET', null, 'deal_id=eq.' + dealId + '&select=*', { silent: true }).catch(e => { if (ctIsMissingErr(e)) { S.missing.sites = true; return []; } throw e; }),
       api('deal_variations', 'GET', null, 'deal_id=eq.' + dealId + '&select=*&order=effective_date.asc,id.asc', { silent: true }).catch(e => { if (ctIsMissingErr(e)) { S.missing.vars = true; return []; } throw e; }),
       api('deals', 'GET', null, 'master_deal_id=eq.' + masterId + '&select=' + sel, { silent: true }).catch(() => []),
@@ -7055,6 +7062,10 @@ async function oppContractRefresh(secured) {
       api('quote_quotes', 'GET', null, 'deal_id=eq.' + dealId + '&select=id', { silent: true }).catch(() => []),
       oppData.org_id ? api('sites', 'GET', null, 'organisation_id=eq.' + oppData.org_id + '&select=*&order=name.asc', { silent: true }).catch(() => []) : Promise.resolve([]),
       allData['people'] ? Promise.resolve(allData['people']) : apiGet('people', 'select=*').catch(() => []),
+      // v7.10.107: the contract's own posts and items (a 404 = sql/add_contract_scope.sql not run)
+      api('contract_posts', 'GET', null, 'deal_id=eq.' + dealId + '&select=*&order=status.asc,group_name.asc,id.asc', { silent: true }).catch(e => { if (ctIsMissingErr(e)) { S.missing.scope = true; return []; } throw e; }),
+      api('contract_items', 'GET', null, 'deal_id=eq.' + dealId + '&select=*&order=status.asc,kind.asc,id.asc', { silent: true }).catch(e => { if (ctIsMissingErr(e)) { S.missing.scope = true; return []; } throw e; }),
+      proposalTypesLoad().catch(() => []),   // v7.10.107: ctScopeOn() judges the contract type by the proposal tool
     ]);
     if (!allData['people']) allData['people'] = people;
     // a site the deal names (or a deal_sites row points at) that is not the client's own
@@ -7067,7 +7078,7 @@ async function oppContractRefresh(secured) {
                     : Promise.resolve([]),
     ]);
     if (!oppData || +oppData.id !== dealId) return;   // another deal opened meanwhile
-    S.rows = rows; S.vars = vars; S.sites = sites.concat(more); S.docs = docs;
+    S.rows = rows; S.vars = vars; S.sites = sites.concat(more); S.docs = docs; S.posts = cposts; S.items = citems;
     const seen = new Set(); S.chain = chainA.concat(chainB).filter(d => { if (seen.has(+d.id)) return false; seen.add(+d.id); return true; });
   } catch (e) {
     if (!oppData || +oppData.id !== dealId) return;
@@ -7076,6 +7087,7 @@ async function oppContractRefresh(secured) {
   }
   S.loading = false;
   oppContractRender();
+  oppScopeTabs();   // v7.10.107
 }
 function oppContractRender() {
   const box = document.getElementById('opp-contract');
@@ -7086,7 +7098,7 @@ function oppContractRender() {
   const kv = pairs => `<div style="display:grid;grid-template-columns:130px 1fr;gap:6px 10px;padding:12px 14px;font-size:13px;">${pairs.map(([k, v, small]) => `<div style="color:var(--text3);font-size:12px;">${k}</div><div style="font-weight:600;min-width:0;">${v}${small ? `<div style="font-weight:400;color:var(--text3);font-size:11px;">${small}</div>` : ''}</div>`).join('')}</div>`;
   const amber = t => `<span style="color:#9A3412;">${t}</span>`;
   const tag = (t, bg, fg) => `<span class="badge" style="background:${bg};color:${fg};">${t}</span>`;
-  const kindTag = k => k === 'extension' ? tag('Extension', '#FEF3C7', '#92400E') : k === 'variation' ? tag('Variation', '#E0F2FE', '#075985') : k === 'escalation' ? tag('Escalation', '#EDE9FE', '#5B21B6') : k === 'original' ? tag('Original contract', '#DCFCE7', '#166534') : tag('Other change', '#EEF2F6', 'var(--text2)');
+  const kindTag = k => k === 'correction' ? tag('Correction', '#FEE2E2', '#991B1B') : k === 'extension' ? tag('Extension', '#FEF3C7', '#92400E') : k === 'variation' ? tag('Variation', '#E0F2FE', '#075985') : k === 'escalation' ? tag('Escalation', '#EDE9FE', '#5B21B6') : k === 'original' ? tag('Original contract', '#DCFCE7', '#166534') : tag('Other change', '#EEF2F6', 'var(--text2)');
   const org = (allData['organisations'] || []).find(o => +o.id === +d.org_id) || {};
   const people = allData['people'] || [];
   const name = id => _deliveryName(id);
@@ -7144,7 +7156,7 @@ function oppContractRender() {
     const kind = i === 0 && !c.parent_deal_id ? 'original' : (c.opportunity_type === 'variation' ? 'variation' : 'extension');
     hist.push({ date: c.start_date || '', kind, what: escHtml(c.name || '') + (+c.id === +d.id ? ' ' + tag('this ' + oppKindWord(), 'var(--navy)', '#fff') : ''), ref: escHtml(c.job_number || ''), monthly: '', change: '', term: (c.start_date ? escHtml(ppDate(c.start_date)) : '?') + ' – ' + (c.contract_end_date ? escHtml(ppDate(c.contract_end_date)) : '?'), by: escHtml(name(c.owner_id)), deal: +c.id !== +d.id ? +c.id : null, secured: dealIsSecuredStage(c.stage_id), stage: c.stage_id });
   });
-  S.vars.forEach(v => hist.push({ date: v.effective_date || '', kind: v.kind, what: escHtml(v.description || ''), ref: escHtml(v.reference || ''), monthly: ctMoney(v.monthly_after), change: v.monthly_change != null ? `<span style="color:${+v.monthly_change < 0 ? '#991B1B' : '#166534'};">${+v.monthly_change > 0 ? '+ ' : ''}${ctMoney(v.monthly_change)}</span>` : '', term: v.term_start || v.term_end ? (v.term_start ? escHtml(ppDate(v.term_start)) : '?') + ' – ' + (v.term_end ? escHtml(ppDate(v.term_end)) : '?') : 'unchanged', by: escHtml(name(v.created_by)), varId: +v.id }));
+  S.vars.forEach(v => hist.push({ date: v.effective_date || '', kind: v.correction ? 'correction' : v.kind, what: escHtml(v.description || '') + (Array.isArray(v.changes) && v.changes.length && !v.correction ? ' <span style="font-size:11px;color:var(--text3);">· ' + v.changes.length + ' change' + (v.changes.length === 1 ? '' : 's') + ' to the posts and items</span>' : '') + (v.stream_written ? ' ' + tag('stream revised', '#E0F2FE', '#075985') : ''), ref: escHtml(v.reference || ''), monthly: ctMoney(v.monthly_after), change: v.monthly_change != null ? `<span style="color:${+v.monthly_change < 0 ? '#991B1B' : '#166534'};">${+v.monthly_change > 0 ? '+ ' : ''}${ctMoney(v.monthly_change)}</span>` : '', term: v.term_start || v.term_end ? (v.term_start ? escHtml(ppDate(v.term_start)) : '?') + ' – ' + (v.term_end ? escHtml(ppDate(v.term_end)) : '?') : 'unchanged', by: escHtml(name(v.created_by)), varId: +v.id }));
   hist.sort((a, b) => String(a.date).localeCompare(String(b.date)));
   const stageName = id => ((allData['stages'] || []).find(s => +s.id === +id) || {}).name || '';
   const th = t => `<th style="text-align:left;background:var(--bg);color:var(--text2);font-size:11px;text-transform:uppercase;letter-spacing:.04em;padding:7px 12px;border-bottom:1px solid var(--border);">${t}</th>`;
@@ -7251,26 +7263,30 @@ function oppContractVarEdit(varId) {
   const S = _oppContract, v = varId ? S.vars.find(x => +x.id === +varId) : null;
   if (varId && !v) return;
   const val = (k, dflt) => v ? (v[k] == null ? '' : String(v[k])) : (dflt || '');
+  _ctChanges = []; _ctChangesDoc = null;   // v7.10.107: the change list starts empty
+  const wide = !v && ctScopeOn() && !S.missing.scope;
   showModal(`
     <div class="modal-overlay" onmousedown="if(event.target===this)this._md=Date.now()" onclick="if(event.target===this&&Date.now()-this._md<300)closeModal()">
-      <div class="modal" style="width:560px;">
-        <div class="modal-header"><div class="modal-title">${v ? 'Edit' : 'Record'} a change to this ${escHtml(oppKindWord())}</div><button class="modal-close" onclick="closeModal()">×</button></div>
+      <div class="modal" style="width:${wide ? 860 : 560}px;max-width:96vw;">
+        <div class="modal-header"><div class="modal-title">${v ? (v.correction ? 'A correction' : 'Edit') : 'Record'} a change to this ${escHtml(oppKindWord())}</div><button class="modal-close" onclick="closeModal()">×</button></div>
         <div class="modal-body">
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px 14px;">
             <div class="form-group"><label class="form-label">Kind</label><select id="ct-v-kind" class="form-control">${CT_VAR_KINDS.map(([k, l]) => `<option value="${k}" ${val('kind', 'variation') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
-            <div class="form-group"><label class="form-label">Effective date</label><input type="date" id="ct-v-date" class="form-control" value="${escAttr(val('effective_date', new Date().toISOString().slice(0, 10)))}"></div>
+            <div class="form-group"><label class="form-label">Effective date</label><input type="date" id="ct-v-date" class="form-control" value="${escAttr(val('effective_date', new Date().toISOString().slice(0, 10)))}" oninput="this.dataset.typed='1'"></div>
             <div class="form-group" style="grid-column:span 2;"><label class="form-label">What changed</label><input id="ct-v-desc" class="form-control" value="${escAttr(val('description'))}" placeholder="e.g. Hostel guarding added, 3 posts"></div>
             <div class="form-group"><label class="form-label">Reference</label><input id="ct-v-ref" class="form-control" value="${escAttr(val('reference'))}" placeholder="VO-01 · P-26-SIB-GS-02"></div>
-            <div class="form-group"><label class="form-label">Monthly change (R, − for a reduction)</label><input type="number" step="0.01" id="ct-v-change" class="form-control" value="${escAttr(val('monthly_change'))}"></div>
-            <div class="form-group"><label class="form-label">Monthly after the change (R)</label><input type="number" step="0.01" id="ct-v-after" class="form-control" value="${escAttr(val('monthly_after'))}"></div>
+            <div class="form-group"><label class="form-label">Monthly change (R, − for a reduction)</label><input type="number" step="0.01" id="ct-v-change" class="form-control" value="${escAttr(val('monthly_change'))}" oninput="this.dataset.typed='1'"></div>
+            <div class="form-group"><label class="form-label">Monthly after the change (R)</label><input type="number" step="0.01" id="ct-v-after" class="form-control" value="${escAttr(val('monthly_after'))}" oninput="this.dataset.typed='1'"></div>
             <div></div>
             <div class="form-group"><label class="form-label">New term from</label><input type="date" id="ct-v-ts" class="form-control" value="${escAttr(val('term_start'))}"></div>
             <div class="form-group"><label class="form-label">New term to</label><input type="date" id="ct-v-te" class="form-control" value="${escAttr(val('term_end'))}"></div>
           </div>
           <div style="font-size:11px;color:var(--text3);">Leave the term blank when it is unchanged. An extension that is a deal of its own already shows from the deal chain.</div>
+          ${ctChangesBuilderHtml(v)}
         </div>
         <div class="modal-footer">${v ? `<button class="btn btn-danger" style="margin-right:auto;" onclick="oppContractVarDelete(${+v.id})">Delete</button>` : ''}<button class="btn btn-secondary" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="oppContractVarSave(${v ? +v.id : 'null'})">Save</button></div>
       </div></div>`);
+  if (wide) ctChangesRender();
 }
 async function oppContractVarSave(varId) {
   const S = _oppContract, g = id => (document.getElementById(id) || {}).value;
@@ -7278,6 +7294,8 @@ async function oppContractVarSave(varId) {
   const payload = { kind: g('ct-v-kind') || 'variation', effective_date: g('ct-v-date') || null, description: (g('ct-v-desc') || '').trim(), reference: (g('ct-v-ref') || '').trim() || null,
                     monthly_change: num(g('ct-v-change')), monthly_after: num(g('ct-v-after')), term_start: g('ct-v-ts') || null, term_end: g('ct-v-te') || null };
   if (!payload.effective_date) { showStatus('The effective date is required', 'error'); return; }
+  const changes = !varId && ctScopeOn() && !S.missing.scope ? ctChangesClean() : [];   // v7.10.107
+  if (changes.length) { const bad = ctChangesValid(); if (bad) { showStatus(bad, 'error'); return; } if (!payload.description) payload.description = changes.map(ctChangeText).join('; ').slice(0, 500); payload.changes = changes; if (_ctChangesDoc) payload.source_doc_id = _ctChangesDoc; }
   if (!payload.description) { showStatus('Say what changed', 'error'); return; }
   if (Number.isNaN(payload.monthly_change) || Number.isNaN(payload.monthly_after)) { showStatus('The monthly figures are numbers', 'error'); return; }
   if (payload.term_start && payload.term_end && payload.term_end < payload.term_start) { showStatus('The new term ends before it starts', 'error'); return; }
@@ -7285,7 +7303,13 @@ async function oppContractVarSave(varId) {
     let rows;
     if (varId) { payload.updated_at = new Date().toISOString(); payload.updated_by = currentUser.personId; rows = await api('deal_variations', 'PATCH', payload, 'id=eq.' + varId + '&select=*'); S.vars = S.vars.map(v => +v.id === +varId ? ((rows && rows[0]) || Object.assign(v, payload)) : v); }
     else { payload.deal_id = oppData.id; payload.created_by = currentUser.personId; rows = await api('deal_variations', 'POST', payload, 'select=*'); S.vars = S.vars.concat(rows || [Object.assign({ id: Date.now() }, payload)]); }
+    const saved = rows && rows[0] ? rows[0] : Object.assign({}, payload, { id: varId });
+    if (changes.length && saved.id) {   // v7.10.107: the rows follow the change list
+      try { await ctScopeApplyChanges(saved, changes); } catch (e) { showStatus('The variation is recorded but its changes did not all apply: ' + e.message, 'error'); }
+      await oppScopeReload();
+    }
     closeModal(); oppContractRender(); showStatus(varId ? 'Change updated' : 'Change recorded');
+    if (!varId && saved.id) await ctStreamFollow(saved);   // v7.10.107: the revenue stream follows (one confirm)
   } catch (e) { showStatus('Not saved: ' + (ctIsMissingErr(e) ? 'the variation log ' + CT_MISSING_MSG : e.message), 'error'); }
 }
 async function oppContractVarDelete(varId) {
@@ -7293,6 +7317,399 @@ async function oppContractVarDelete(varId) {
   if (!await confirmDialog({ title: 'Delete this entry', message: 'Remove this entry from the history? This cannot be undone.', confirmLabel: 'Delete', danger: true })) return;
   try { await api('deal_variations', 'DELETE', null, 'id=eq.' + varId); S.vars = S.vars.filter(v => +v.id !== +varId); closeModal(); oppContractRender(); showStatus('Entry deleted'); }
   catch (e) { showStatus('Not deleted: ' + e.message, 'error'); }
+}
+// ── v7.10.107: Posts and Support items on a manpower contract ─────────────────────────────────────────────
+// Richard 2026-12-26: "different contract types will likely have different tabs. Manpower based contracts will
+// have Posts/Resources, Support items.... initially populated from quote, thereafter subject to changes based
+// upon variations" → his rulings: TWO tabs (vehicles inside Support items), figures from the ISSUED proposal
+// (the signed ones, not the live quote), BOTH a variation order (changes the contract, carries the money, the
+// revenue stream follows) and a correction (a plain edit with a reason, no money, kept in the history), the
+// revenue stream follows a variation's new monthly, technical contracts wait for their quote tools.
+// The contract holds its OWN rows (contract_posts / contract_items, sql/add_contract_scope.sql); a variation
+// closes a row and opens its successor, so the history is kept and every row names the variation that brought
+// it. The quote is history once the contract is seeded.
+const CT_SCOPE_MISSING_MSG = 'needs sql/add_contract_scope.sql on this database';
+const CT_ITEM_KIND_LABELS = { uniform: 'Uniforms', workforce: 'Workforce Support Items', contract: 'Contract Support Items', service: 'Service Support Items', mobility: 'Site Mobility', other: 'Other lines' };
+const CT_ITEM_KIND_ORDER = ['workforce', 'contract', 'service', 'uniform', 'mobility', 'other'];
+let _ctChanges = [];        // the change list the open variation modal is building
+let _ctChangesDoc = null;   // the issued proposal those changes were loaded from, when they were
+// The two tabs belong to a manpower contract: the deal's service type runs the manpower quote tool.
+function ctScopeOn() {
+  if (!oppData || !oppData.id || _oppContract.dealId !== +oppData.id) return false;
+  const pt = dealProposalType(oppData);
+  return pt.kind === 'legacy' || (pt.kind === 'tool' && !!pt.type && PB_TOOL_SHIFTS.has(pt.type.tool));
+}
+function ctDocPricing(doc) { return (doc && (doc.pricing || (doc.content_json && doc.content_json.pricing))) || null; }
+function ctLatestIssuedDoc(docs) {
+  return (docs || []).filter(d => d.status === 'issued' && ctDocPricing(d)).sort((a, b) => String(b.issued_at || '').localeCompare(String(a.issued_at || '')) || (+b.id - +a.id))[0] || null;
+}
+function ctItemKind(k) { return ['uniform', 'workforce', 'contract', 'service', 'mobility'].includes(k) ? k : 'other'; }
+function ctDocLabel(doc) { return doc ? (doc.proposal_ref || ('proposal ' + doc.id)) + (doc.release_no ? ' release ' + String(doc.release_no).padStart(3, '0') : '') : ''; }
+// The issued proposal's frozen pricing as contract rows: post groups → posts, the other groups → items.
+function ctScopeRowsFromDoc(doc, from) {
+  const pr = ctDocPricing(doc) || {}, posts = [], items = [];
+  (pr.groups || []).forEach(g => {
+    (g.posts || []).forEach(p => {
+      if (!g.other) posts.push({ group_name: g.name || null, name: p.name || 'Post', grade: p.grade || null, officers: +p.officers || 0, qty: p.qty != null ? +p.qty : null, unit: p.unit != null ? +p.unit : null, monthly: +p.monthly || 0, shift_rows: Array.isArray(p.shift_rows) ? p.shift_rows : null, source_post_id: p.post_id || null, source_doc_id: doc.id, status: 'active', effective_from: from || null, note: null });
+      else items.push({ kind: ctItemKind(g.kind), source_key: p.key || null, name: p.name || 'Item', quantity: +p.qty || 0, unit: p.unit != null ? +p.unit : null, monthly: p.absorbed ? 0 : (+p.monthly || 0), once_off: +(p.once_off || 0) || 0, source_doc_id: doc.id, status: 'active', effective_from: from || null, note: p.absorbed ? 'absorbed into the post rates' + (p.amount ? ' (' + ctMoney(p.amount) + ' a month)' : '') : null });
+    });
+  });
+  return { posts, items };
+}
+async function ctScopeSeed(dealId, doc, from, by) {
+  const { posts, items } = ctScopeRowsFromDoc(doc, from);
+  const stamp = r => Object.assign(r, { deal_id: dealId, created_by: by || null });
+  if (posts.length) await api('contract_posts', 'POST', posts.map(stamp), '', { prefer: 'return=minimal' });
+  if (items.length) await api('contract_items', 'POST', items.map(stamp), '', { prefer: 'return=minimal' });
+  return { posts: posts.length, items: items.length };
+}
+// Securing: the contract takes its posts and items from the latest issued proposal, once. Silent when the tables
+// are not there yet or nothing was issued (the tab then offers "Load from the issued proposal").
+async function ctScopeSeedAtSecuring(deal) {
+  try {
+    const have = await api('contract_posts', 'GET', null, 'deal_id=eq.' + deal.id + '&select=id&limit=1', { silent: true });
+    if (have.length) return;
+    const quotes = await api('quote_quotes', 'GET', null, 'deal_id=eq.' + deal.id + '&select=id', { silent: true });
+    if (!quotes.length) return;
+    const qs = 'quote_id=in.(' + quotes.map(q => +q.id).join(',') + ')&status=eq.issued&select=id,quote_id,status,proposal_ref,release_no,issued_at,';
+    const docs = await api('proposal_documents', 'GET', null, qs + 'pricing:content_json->pricing', { silent: true }).catch(() => api('proposal_documents', 'GET', null, qs + 'content_json', { silent: true }));
+    const doc = ctLatestIssuedDoc(docs);
+    if (!doc) return;
+    const n = await ctScopeSeed(deal.id, doc, deal.start_date || String(doc.issued_at || '').slice(0, 10) || null, currentUser && currentUser.personId);
+    if (n.posts || n.items) showStatus('Contract posts and items taken from ' + ctDocLabel(doc) + ': ' + n.posts + ' post' + (n.posts === 1 ? '' : 's') + ', ' + n.items + ' item' + (n.items === 1 ? '' : 's') + '.');
+  } catch (e) { if (!ctIsMissingErr(e)) showStatus('Contract posts not loaded: ' + e.message, 'error'); }
+}
+async function oppScopeReload() {
+  const S = _oppContract, dealId = S.dealId;
+  if (!dealId) return;
+  try {
+    const [posts, items] = await Promise.all([
+      api('contract_posts', 'GET', null, 'deal_id=eq.' + dealId + '&select=*&order=status.asc,group_name.asc,id.asc', { silent: true }),
+      api('contract_items', 'GET', null, 'deal_id=eq.' + dealId + '&select=*&order=status.asc,kind.asc,id.asc', { silent: true }),
+    ]);
+    if (_oppContract.dealId !== dealId) return;
+    S.posts = posts; S.items = items; S.missing.scope = false;
+  } catch (e) { if (ctIsMissingErr(e)) { S.posts = []; S.items = []; S.missing.scope = true; } else { showStatus('Could not read the contract posts: ' + e.message, 'error'); return; } }
+  oppScopeTabs();
+}
+// Shows or hides the two tabs and draws them (called after the Contract tab's refresh and after every write).
+function oppScopeTabs() {
+  const ctBtn = document.getElementById('opp-tab-btn-contract');
+  const on = !!ctBtn && ctBtn.style.display !== 'none' && ctScopeOn();
+  ['posts', 'items'].forEach(t => { const b = document.getElementById('opp-tab-btn-' + t); if (b) b.style.display = on ? '' : 'none'; });
+  if (!on) { ['posts', 'items'].forEach(t => { const el = document.getElementById('opp-' + t); if (el) el.innerHTML = ''; const c = document.getElementById('opp-tab-' + t); if (c && c.classList.contains('active')) switchOppTab('general', document.getElementById('opp-tab-btn-general')); }); return; }
+  oppScopeRenderPosts(); oppScopeRenderItems();
+}
+function ctVarLabel(id) { const v = (_oppContract.vars || []).find(x => +x.id === +id); return v ? (v.reference || (v.correction ? 'correction' : (CT_VAR_KINDS.find(k => k[0] === v.kind) || ['', 'change'])[1].toLowerCase())) : ''; }
+function ctDocById(id) { return (_oppContract.docs || []).find(d => +d.id === +id) || null; }
+function ctSince(r) {   // "1 Mar 2026 · VO-01" / "1 Mar 2026 · P-26-ACM-CR-01 release 002"
+  const d = r.effective_from ? ppDate(r.effective_from) : '';
+  const src = r.variation_id ? ctVarLabel(r.variation_id) : (r.source_doc_id ? ctDocLabel(ctDocById(r.source_doc_id)) || 'issued proposal' : '');
+  return escHtml([d, src].filter(Boolean).join(' · ')) || '<span style="color:var(--text3);">—</span>';
+}
+function ctUntil(r) { const d = r.effective_to ? ppDate(r.effective_to) : ''; const src = r.removed_variation_id ? ctVarLabel(r.removed_variation_id) : ''; return escHtml([d, src].filter(Boolean).join(' · ')); }
+function ctShiftSummary(rows) {
+  if (!Array.isArray(rows) || !rows.length) return '<span style="color:var(--text3);">—</span>';
+  const short = d => (typeof PB_DAY_SHORT !== 'undefined' && PB_DAY_SHORT[d]) || String(d || '').slice(0, 3).replace(/^./, c => c.toUpperCase());
+  return rows.map(r => escHtml([r.label, r.start && r.end ? r.start + '–' + r.end : '', r.officers ? '× ' + r.officers : '', Array.isArray(r.days) && r.days.length ? (r.days.length >= 7 ? 'every day' : r.days.map(short).join(' ')) : ''].filter(Boolean).join(' '))).join('<br>');
+}
+function ctScopeCardShell(title, right, body) {
+  return `<div style="border:1px solid var(--border);border-radius:8px;background:#fff;overflow:hidden;margin-bottom:14px;"><div style="display:flex;justify-content:space-between;align-items:center;padding:9px 14px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--navy);background:var(--bg);border-bottom:1px solid var(--border);font-weight:700;"><span>${title}</span><span style="font-size:11px;color:var(--text3);font-weight:400;text-transform:none;letter-spacing:0;display:flex;gap:6px;align-items:center;">${right || ''}</span></div>${body}</div>`;
+}
+function ctScopeToolbar(edit, empty) {
+  const S = _oppContract, doc = ctLatestIssuedDoc(S.docs);
+  if (S.missing.scope) return `the contract's own posts and items ${CT_SCOPE_MISSING_MSG}`;
+  if (!edit) return 'from the issued proposal, changed by variation orders';
+  return (empty && doc ? `<button class="btn btn-ghost btn-sm" style="padding:0 6px;font-size:12px;" onclick="oppScopeLoad()" title="Take the posts and items from ${escAttr(ctDocLabel(doc))}">Load from ${escHtml(ctDocLabel(doc))}</button>` : '') +
+    `<button class="btn btn-ghost btn-sm" style="padding:0 6px;font-size:12px;" onclick="oppContractVarEdit(null)">+ Variation order</button>`;
+}
+const _ctTh = t => `<th style="text-align:left;background:var(--bg);color:var(--text2);font-size:11px;text-transform:uppercase;letter-spacing:.04em;padding:7px 12px;border-bottom:1px solid var(--border);">${t}</th>`;
+const _ctTd = (t, extra) => `<td style="padding:8px 12px;border-bottom:1px solid #EEF1F4;vertical-align:top;${extra || ''}">${t}</td>`;
+function oppScopeRenderPosts() {
+  const box = document.getElementById('opp-posts'); if (!box) return;
+  const S = _oppContract, edit = oppContractMayEdit() && !S.missing.scope;
+  const act = (S.posts || []).filter(p => p.status !== 'removed'), gone = (S.posts || []).filter(p => p.status === 'removed');
+  const groups = []; act.forEach(p => { const g = p.group_name || 'Posts'; let G = groups.find(x => x.name === g); if (!G) { G = { name: g, rows: [] }; groups.push(G); } G.rows.push(p); });
+  const total = act.reduce((a, p) => a + (+p.monthly || 0), 0), officers = act.reduce((a, p) => a + (+p.officers || 0), 0);
+  const num = 'text-align:right;white-space:nowrap;';
+  let body;
+  if (S.missing.scope) body = `<div style="padding:14px;font-size:13px;color:#9A3412;">The contract's own posts ${CT_SCOPE_MISSING_MSG}.</div>`;
+  else if (!act.length && !gone.length) body = `<div style="padding:14px;font-size:13px;color:var(--text3);">No posts on this ${escHtml(oppKindWord())} yet.${ctLatestIssuedDoc(S.docs) ? (edit ? ' Load them from the issued proposal, or record a variation order that adds them.' : ' The delivery owner can load them from the issued proposal.') : ' Nothing was issued from Focus for it; a variation order can add the posts by hand.'}</div>`;
+  else {
+    body = `<table style="width:100%;border-collapse:collapse;font-size:12.5px;"><thead><tr>${['Post', 'Grade', 'Officers', 'Shift pattern', 'Per officer', 'Monthly', 'Since', ''].map(_ctTh).join('')}</tr></thead><tbody>` +
+      groups.map(G => `<tr><td colspan="8" style="padding:6px 12px;font-weight:700;background:var(--bg2, #F7F8FA);border-bottom:1px solid #EEF1F4;">${escHtml(G.name)}</td></tr>` + G.rows.map(p => `<tr>${_ctTd('<b>' + escHtml(p.name) + '</b>' + (p.note ? '<br><span style="font-size:11px;color:var(--text3);">' + escHtml(p.note) + '</span>' : ''))}${_ctTd(escHtml(p.grade || '—'))}${_ctTd(escHtml(String(+p.officers || 0)), num)}${_ctTd('<span style="font-size:11.5px;">' + ctShiftSummary(p.shift_rows) + '</span>')}${_ctTd(p.unit != null ? ctMoney(p.unit) : '—', num)}${_ctTd('<b>' + ctMoney(p.monthly) + '</b>', num)}${_ctTd('<span style="font-size:11.5px;">' + ctSince(p) + '</span>')}${_ctTd(edit ? `<button class="btn btn-ghost btn-sm" style="font-size:11px;" onclick="oppScopeCorrect('post', ${+p.id})" title="Correct this row with a reason (no money, no variation)">Correct</button>` : '', 'text-align:right;white-space:nowrap;')}</tr>`).join('')).join('') +
+      `<tr><td colspan="2" style="padding:8px 12px;font-weight:700;">Total</td><td style="padding:8px 12px;font-weight:700;${num}">${officers}</td><td colspan="2"></td><td style="padding:8px 12px;font-weight:700;${num}">${ctMoney(total)}</td><td colspan="2" style="padding:8px 12px;font-size:11px;color:var(--text3);">a month, posts only · the items are on the Support items tab</td></tr></tbody></table>` +
+      (gone.length ? `<details style="padding:8px 14px;font-size:12px;"><summary style="cursor:pointer;color:var(--text3);">${gone.length} removed post${gone.length === 1 ? '' : 's'}</summary><table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:6px;color:var(--text3);"><tbody>${gone.map(p => `<tr>${_ctTd('<s>' + escHtml(p.name) + '</s>' + (p.group_name ? ' · ' + escHtml(p.group_name) : ''))}${_ctTd(escHtml(p.grade || ''))}${_ctTd(String(+p.officers || 0), num)}${_ctTd(ctMoney(p.monthly), num)}${_ctTd('from ' + ctSince(p))}${_ctTd('until ' + ctUntil(p))}</tr>`).join('')}</tbody></table></details>` : '');
+  }
+  box.innerHTML = ctScopeCardShell('Posts on this ' + escHtml(oppKindWord()), ctScopeToolbar(edit, !act.length && !gone.length), body) +
+    `<div style="font-size:11px;color:var(--text3);padding:0 2px;">Figures are the contract's own, taken from the issued proposal at securing. A <b>variation order</b> adds, removes or re-prices posts and carries the monthly change; a <b>correction</b> fixes a row with a reason and changes no money. Both are kept on the Contract tab's history.</div>`;
+}
+function oppScopeRenderItems() {
+  const box = document.getElementById('opp-items'); if (!box) return;
+  const S = _oppContract, edit = oppContractMayEdit() && !S.missing.scope;
+  const act = (S.items || []).filter(p => p.status !== 'removed'), gone = (S.items || []).filter(p => p.status === 'removed');
+  const kinds = CT_ITEM_KIND_ORDER.map(k => ({ k, label: CT_ITEM_KIND_LABELS[k], rows: act.filter(r => ctItemKind(r.kind) === k) })).filter(g => g.rows.length);
+  const total = act.reduce((a, p) => a + (+p.monthly || 0), 0), once = act.reduce((a, p) => a + (+p.once_off || 0), 0);
+  const num = 'text-align:right;white-space:nowrap;';
+  let body;
+  if (S.missing.scope) body = `<div style="padding:14px;font-size:13px;color:#9A3412;">The contract's own items ${CT_SCOPE_MISSING_MSG}.</div>`;
+  else if (!act.length && !gone.length) body = `<div style="padding:14px;font-size:13px;color:var(--text3);">No support items, uniforms or vehicles on this ${escHtml(oppKindWord())} yet.${ctLatestIssuedDoc(S.docs) ? (edit ? ' Load them from the issued proposal (the Posts tab has the button), or record a variation order that adds them.' : '') : ' Nothing was issued from Focus for it; a variation order can add items by hand.'}</div>`;
+  else {
+    body = `<table style="width:100%;border-collapse:collapse;font-size:12.5px;"><thead><tr>${['Item', 'Quantity', 'Per unit', 'Monthly', 'Once-off', 'Since', ''].map(_ctTh).join('')}</tr></thead><tbody>` +
+      kinds.map(G => `<tr><td colspan="7" style="padding:6px 12px;font-weight:700;background:var(--bg2, #F7F8FA);border-bottom:1px solid #EEF1F4;">${escHtml(G.label)}</td></tr>` + G.rows.map(p => `<tr>${_ctTd('<b>' + escHtml(p.name) + '</b>' + (p.note ? '<br><span style="font-size:11px;color:var(--text3);">' + escHtml(p.note) + '</span>' : ''))}${_ctTd(escHtml(String(+p.quantity || 0)), num)}${_ctTd(p.unit != null ? ctMoney(p.unit) : '—', num)}${_ctTd('<b>' + ctMoney(p.monthly) + '</b>', num)}${_ctTd(+p.once_off ? ctMoney(p.once_off) : '—', num)}${_ctTd('<span style="font-size:11.5px;">' + ctSince(p) + '</span>')}${_ctTd(edit ? `<button class="btn btn-ghost btn-sm" style="font-size:11px;" onclick="oppScopeCorrect('item', ${+p.id})" title="Correct this row with a reason (no money, no variation)">Correct</button>` : '', 'text-align:right;white-space:nowrap;')}</tr>`).join('')).join('') +
+      `<tr><td colspan="3" style="padding:8px 12px;font-weight:700;">Total</td><td style="padding:8px 12px;font-weight:700;${num}">${ctMoney(total)}</td><td style="padding:8px 12px;font-weight:700;${num}">${once ? ctMoney(once) : '—'}</td><td colspan="2" style="padding:8px 12px;font-size:11px;color:var(--text3);">a month, items only · an absorbed line's monthly sits in the post rates</td></tr></tbody></table>` +
+      (gone.length ? `<details style="padding:8px 14px;font-size:12px;"><summary style="cursor:pointer;color:var(--text3);">${gone.length} removed item${gone.length === 1 ? '' : 's'}</summary><table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:6px;color:var(--text3);"><tbody>${gone.map(p => `<tr>${_ctTd('<s>' + escHtml(p.name) + '</s> · ' + escHtml(CT_ITEM_KIND_LABELS[ctItemKind(p.kind)]))}${_ctTd(String(+p.quantity || 0), num)}${_ctTd(ctMoney(p.monthly), num)}${_ctTd('from ' + ctSince(p))}${_ctTd('until ' + ctUntil(p))}</tr>`).join('')}</tbody></table></details>` : '');
+  }
+  box.innerHTML = ctScopeCardShell('Support items, uniforms and vehicles on this ' + escHtml(oppKindWord()), ctScopeToolbar(edit, !act.length && !gone.length), body) +
+    `<div style="font-size:11px;color:var(--text3);padding:0 2px;">Every vehicle lives under Site Mobility. Changes go through a variation order (+ Variation order, also on the Contract tab) or a correction with a reason.</div>`;
+}
+// Load from the issued proposal — the first fill of an already-secured contract.
+async function oppScopeLoad() {
+  const S = _oppContract; if (!oppContractMayEdit() || S.missing.scope) return;
+  const doc = ctLatestIssuedDoc(S.docs); if (!doc) { showStatus('No issued proposal on this ' + oppKindWord(), 'error'); return; }
+  const { posts, items } = ctScopeRowsFromDoc(doc, oppData.start_date || null);
+  if (!posts.length && !items.length) { showStatus(ctDocLabel(doc) + ' carries no priced lines', 'error'); return; }
+  const monthly = posts.reduce((a, p) => a + p.monthly, 0) + items.reduce((a, p) => a + p.monthly, 0);
+  const ok = await confirmDialog({ title: 'Load the posts and items from ' + ctDocLabel(doc) + '?', message: posts.length + ' post' + (posts.length === 1 ? '' : 's') + ' and ' + items.length + ' item' + (items.length === 1 ? '' : 's') + ' (' + ctMoney(monthly) + ' a month) become this ' + oppKindWord() + '\'s own rows, effective ' + (oppData.start_date ? ppDate(oppData.start_date) : 'from the start') + '. From then on they change by variation order, not from the quote.', confirmLabel: 'Load' });
+  if (!ok) return;
+  try { await ctScopeSeed(oppData.id, doc, oppData.start_date || null, currentUser.personId); showStatus('Loaded from ' + ctDocLabel(doc)); await oppScopeReload(); }
+  catch (e) { showStatus('Not loaded: ' + (ctIsMissingErr(e) ? 'the contract tables ' + CT_SCOPE_MISSING_MSG : e.message), 'error'); }
+}
+// ── Corrections: a plain edit with a reason, no money, a history row tagged Correction ────────────────────
+function oppScopeCorrect(kind, id) {
+  if (!oppContractMayEdit()) return;
+  const S = _oppContract, r = (kind === 'post' ? S.posts : S.items).find(x => +x.id === +id); if (!r) return;
+  const f = (label, id, val, type, extra) => `<div class="form-group"><label class="form-label">${label}</label><input id="${id}" class="form-control" type="${type || 'text'}" ${type === 'number' ? 'step="0.01"' : ''} value="${escAttr(val == null ? '' : String(val))}" ${extra || ''}></div>`;
+  const fields = kind === 'post'
+    ? f('Post group', 'ct-c-group', r.group_name) + f('Post', 'ct-c-name', r.name) + f('Grade', 'ct-c-grade', r.grade) + f('Officers', 'ct-c-officers', r.officers, 'number', 'oninput="ctCorrectRecalc()"') + f('Per officer a month (R)', 'ct-c-unit', r.unit, 'number', 'oninput="ctCorrectRecalc()"') + f('Monthly (R)', 'ct-c-monthly', r.monthly, 'number')
+    : `<div class="form-group"><label class="form-label">Section</label><select id="ct-c-kind" class="form-control">${CT_ITEM_KIND_ORDER.map(k => `<option value="${k}" ${ctItemKind(r.kind) === k ? 'selected' : ''}>${CT_ITEM_KIND_LABELS[k]}</option>`).join('')}</select></div>` + f('Item', 'ct-c-name', r.name) + f('Quantity', 'ct-c-qty', r.quantity, 'number', 'oninput="ctCorrectRecalc()"') + f('Per unit a month (R)', 'ct-c-unit', r.unit, 'number', 'oninput="ctCorrectRecalc()"') + f('Monthly (R)', 'ct-c-monthly', r.monthly, 'number') + f('Once-off (R)', 'ct-c-once', r.once_off, 'number');
+  showModal(`
+    <div class="modal-overlay" onmousedown="if(event.target===this)this._md=Date.now()" onclick="if(event.target===this&&Date.now()-this._md<300)closeModal()">
+      <div class="modal" style="width:560px;">
+        <div class="modal-header"><div class="modal-title">Correct ${kind === 'post' ? 'a post' : 'an item'}</div><button class="modal-close" onclick="closeModal()">×</button></div>
+        <div class="modal-body">
+          <div style="font-size:12px;color:var(--text3);margin-bottom:10px;">A correction fixes what was recorded wrongly. It changes no money on the ${escHtml(oppKindWord())} and does not touch the revenue stream; it is kept on the history as a Correction. A real change to the service is a <b>variation order</b>.</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px 14px;">${fields}
+            <div class="form-group" style="grid-column:span 2;"><label class="form-label">Reason (required)</label><input id="ct-c-reason" class="form-control" placeholder="e.g. grade captured as B, the signed proposal says C"></div>
+          </div>
+        </div>
+        <div class="modal-footer"><button class="btn btn-secondary" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="oppScopeCorrectSave('${kind}', ${+id})">Save correction</button></div>
+      </div></div>`);
+}
+function ctCorrectRecalc() {
+  const g = id => document.getElementById(id), a = g('ct-c-officers') || g('ct-c-qty'), u = g('ct-c-unit'), m = g('ct-c-monthly');
+  if (a && u && m && a.value !== '' && u.value !== '') m.value = String(Math.round(+a.value * +u.value * 100) / 100);
+}
+async function oppScopeCorrectSave(kind, id) {
+  const S = _oppContract, g = x => (document.getElementById(x) || {}).value, table = kind === 'post' ? 'contract_posts' : 'contract_items';
+  const r = (kind === 'post' ? S.posts : S.items).find(x => +x.id === +id); if (!r) return;
+  const reason = (g('ct-c-reason') || '').trim(); if (!reason) { showStatus('Give the reason for the correction', 'error'); return; }
+  const num = s => s === '' || s == null ? null : (isNaN(+s) ? NaN : Math.round(+s * 100) / 100);
+  const after = kind === 'post'
+    ? { group_name: (g('ct-c-group') || '').trim() || null, name: (g('ct-c-name') || '').trim(), grade: (g('ct-c-grade') || '').trim() || null, officers: num(g('ct-c-officers')) || 0, unit: num(g('ct-c-unit')), monthly: num(g('ct-c-monthly')) || 0 }
+    : { kind: g('ct-c-kind') || 'contract', name: (g('ct-c-name') || '').trim(), quantity: num(g('ct-c-qty')) || 0, unit: num(g('ct-c-unit')), monthly: num(g('ct-c-monthly')) || 0, once_off: num(g('ct-c-once')) || 0 };
+  if (!after.name) { showStatus('The name is required', 'error'); return; }
+  if (Object.values(after).some(v => Number.isNaN(v))) { showStatus('The figures are numbers', 'error'); return; }
+  const before = {}; Object.keys(after).forEach(k => { before[k] = r[k] == null ? null : r[k]; });
+  const diff = Object.keys(after).filter(k => String(after[k] == null ? '' : after[k]) !== String(before[k] == null ? '' : before[k]));
+  if (!diff.length) { showStatus('Nothing changed', 'error'); return; }
+  const now = new Date().toISOString(), me = currentUser.personId;
+  const change = { op: 'correct', kind, id: +id, name: r.name, fields: diff, before: Object.fromEntries(diff.map(k => [k, before[k]])), after: Object.fromEntries(diff.map(k => [k, after[k]])) };
+  try {
+    const vrows = await api('deal_variations', 'POST', { deal_id: oppData.id, kind: 'other', correction: true, effective_date: now.slice(0, 10), description: 'Correction to ' + r.name + ': ' + reason, changes: [change], created_by: me }, 'select=*');
+    await api(table, 'PATCH', Object.assign({}, after, { updated_at: now, updated_by: me }), 'id=eq.' + id, { prefer: 'return=minimal' });
+    S.vars = S.vars.concat(vrows || []);
+    closeModal(); showStatus('Correction saved'); await oppScopeReload(); oppContractRender();
+  } catch (e) { showStatus('Not saved: ' + (ctIsMissingErr(e) ? 'corrections ' + CT_SCOPE_MISSING_MSG : e.message), 'error'); }
+}
+// ── The variation modal's second step: the changes ────────────────────────────────────────────────────────
+const CT_CHANGE_OPS = [['add_post', 'Add a post'], ['change_post', 'Change a post (officers or rate)'], ['remove_post', 'Remove a post'], ['add_item', 'Add an item or vehicle'], ['change_item', 'Change an item (quantity or rate)'], ['remove_item', 'Remove an item']];
+function ctActivePosts() { return (_oppContract.posts || []).filter(p => p.status !== 'removed'); }
+function ctActiveItems() { return (_oppContract.items || []).filter(p => p.status !== 'removed'); }
+function ctScopeTotal() { return ctActivePosts().reduce((a, p) => a + (+p.monthly || 0), 0) + ctActiveItems().reduce((a, p) => a + (+p.monthly || 0), 0); }
+function ctChangesBuilderHtml(v) {
+  if (!ctScopeOn() || _oppContract.missing.scope) return '';
+  if (v) {   // an existing variation: its changes read-only
+    const ch = Array.isArray(v.changes) ? v.changes : [];
+    return `<div style="margin-top:12px;border-top:1px solid var(--border);padding-top:10px;"><div style="font-size:12px;font-weight:700;color:var(--navy);margin-bottom:6px;">Changes this ${v.correction ? 'correction' : 'variation'} made</div>${ch.length ? '<ul style="margin:0;padding-left:18px;font-size:12px;">' + ch.map(c => '<li>' + escHtml(ctChangeText(c)) + '</li>').join('') + '</ul>' : '<div style="font-size:12px;color:var(--text3);">None recorded on the posts and items (the money and the term above only).</div>'}</div>`;
+  }
+  const docs = (_oppContract.docs || []).filter(d => d.status === 'issued' && ctDocPricing(d));
+  const used = new Set([].concat(_oppContract.posts || [], _oppContract.items || []).map(r => +r.source_doc_id).filter(Boolean));
+  const lastUsed = docs.filter(d => used.has(+d.id)).map(d => String(d.issued_at || '')).sort().pop() || '';
+  const newer = docs.filter(d => !used.has(+d.id) && String(d.issued_at || '') > lastUsed).sort((a, b) => String(b.issued_at || '').localeCompare(String(a.issued_at || '')));   // issued after the one the rows came from
+  return `<div style="margin-top:12px;border-top:1px solid var(--border);padding-top:10px;">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;"><div style="font-size:12px;font-weight:700;color:var(--navy);">Changes to the posts and items</div>
+      <div style="display:flex;gap:6px;align-items:center;"><select id="ct-ch-op" class="form-control" style="font-size:12px;padding:2px 6px;height:auto;"><option value="">Add a change…</option>${CT_CHANGE_OPS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select><button class="btn btn-ghost btn-sm" style="font-size:12px;" onclick="ctChangeAdd()">Add</button>${newer.length ? `<button class="btn btn-ghost btn-sm" style="font-size:12px;" onclick="ctChangesFromDoc(${+newer[0].id})" title="Compare the issued proposal with the contract as it stands and list the differences as changes">Load from ${escHtml(ctDocLabel(newer[0]))}</button>` : ''}</div></div>
+    <div id="ct-changes"></div>
+    <div id="ct-ch-total" style="font-size:12px;margin-top:6px;"></div>
+    <div style="font-size:11px;color:var(--text3);margin-top:4px;">Each change takes effect on the effective date above. A changed post or item keeps its old row in the history and opens a new one. The monthly change fills in from the list; you can overwrite it.</div>
+  </div>`;
+}
+function ctChangeText(c) {
+  const m = x => ctMoney(x);
+  switch (c.op) {
+    case 'add_post': return 'Added post ' + (c.name || '') + (c.grade ? ' (' + c.grade + ')' : '') + ': ' + (+c.officers || 0) + ' officer' + (+c.officers === 1 ? '' : 's') + ' at ' + m(c.unit) + ' = ' + m(c.monthly) + ' a month';
+    case 'remove_post': return 'Removed post ' + (c.name || '') + ' (' + m(c.monthly) + ' a month)';
+    case 'change_post': return 'Changed post ' + (c.name || '') + ': ' + (+c.officers_before || 0) + ' → ' + (+c.officers || 0) + ' officers, ' + m(c.unit_before) + ' → ' + m(c.unit) + ' each, ' + m(c.monthly_before) + ' → ' + m(c.monthly) + ' a month';
+    case 'add_item': return 'Added ' + (CT_ITEM_KIND_LABELS[ctItemKind(c.kind)] || 'item').replace(/s$/, '').toLowerCase() + ' ' + (c.name || '') + ': ' + (+c.quantity || 0) + ' at ' + m(c.unit) + ' = ' + m(c.monthly) + ' a month' + (+c.once_off ? ' + ' + m(c.once_off) + ' once-off' : '');
+    case 'remove_item': return 'Removed item ' + (c.name || '') + ' (' + m(c.monthly) + ' a month)';
+    case 'change_item': return 'Changed item ' + (c.name || '') + ': ' + (+c.quantity_before || 0) + ' → ' + (+c.quantity || 0) + ', ' + m(c.monthly_before) + ' → ' + m(c.monthly) + ' a month';
+    case 'correct': return 'Corrected ' + (c.name || '') + ': ' + (c.fields || []).map(f => f + ' ' + (c.before && c.before[f] != null ? c.before[f] : '—') + ' → ' + (c.after && c.after[f] != null ? c.after[f] : '—')).join(', ');
+    default: return c.op || '';
+  }
+}
+function ctChangeDelta(c) {
+  switch (c.op) {
+    case 'add_post': case 'add_item': return +c.monthly || 0;
+    case 'remove_post': case 'remove_item': return -(+c.monthly || 0);
+    case 'change_post': case 'change_item': return (+c.monthly || 0) - (+c.monthly_before || 0);
+    default: return 0;
+  }
+}
+function ctChangeAdd(op) {
+  op = op || (document.getElementById('ct-ch-op') || {}).value; if (!op) return;
+  const c = { op };
+  if (op === 'add_post') Object.assign(c, { group_name: (ctActivePosts()[0] || {}).group_name || '', name: '', grade: '', officers: 1, unit: null, monthly: 0 });
+  if (op === 'add_item') Object.assign(c, { kind: 'contract', name: '', quantity: 1, unit: null, monthly: 0, once_off: 0 });
+  if (op === 'change_post' || op === 'remove_post') { const p = ctActivePosts()[0]; if (!p) { showStatus('No posts to change', 'error'); return; } ctChangeTarget(c, p); }
+  if (op === 'change_item' || op === 'remove_item') { const p = ctActiveItems()[0]; if (!p) { showStatus('No items to change', 'error'); return; } ctChangeTarget(c, p); }
+  _ctChanges.push(c); const sel = document.getElementById('ct-ch-op'); if (sel) sel.value = '';
+  ctChangesRender();
+}
+function ctChangeTarget(c, r) {   // point a change / remove at an existing row, carrying its current figures
+  c.id = +r.id; c.name = r.name; c.grade = r.grade || ''; c.group_name = r.group_name || ''; c.kind = r.kind;
+  c.officers_before = +r.officers || 0; c.quantity_before = +r.quantity || 0; c.unit_before = r.unit == null ? null : +r.unit; c.monthly_before = +r.monthly || 0;
+  c.officers = c.officers_before; c.quantity = c.quantity_before; c.unit = c.unit_before; c.monthly = c.monthly_before; c.once_off = +r.once_off || 0;
+}
+function ctChangeSet(i, k, v) {
+  const c = _ctChanges[i]; if (!c) return;
+  if (k === 'id') { const r = (c.op.endsWith('_post') ? ctActivePosts() : ctActiveItems()).find(x => +x.id === +v); if (r) ctChangeTarget(c, r); ctChangesRender(); return; }
+  c[k] = ['officers', 'quantity', 'unit', 'monthly', 'once_off'].includes(k) ? (v === '' ? null : +v) : v;
+  if ((k === 'officers' || k === 'quantity' || k === 'unit') && c.unit != null) { const n = c.op.endsWith('_post') ? c.officers : c.quantity; c.monthly = Math.round((+n || 0) * c.unit * 100) / 100; const m = document.getElementById('ct-ch-m-' + i); if (m) m.value = String(c.monthly); }
+  ctChangesTotal();
+}
+function ctChangeRemove(i) { _ctChanges.splice(i, 1); ctChangesRender(); }
+function ctChangesRender() {
+  const box = document.getElementById('ct-changes'); if (!box) return;
+  const inp = (i, k, v, w, ph) => `<input class="form-control" style="font-size:12px;padding:3px 6px;height:auto;width:${w || 80}px;" value="${escAttr(v == null ? '' : String(v))}" placeholder="${escAttr(ph || '')}" oninput="ctChangeSet(${i}, '${k}', this.value)" ${['officers', 'quantity', 'unit', 'monthly', 'once_off'].includes(k) ? 'type="number" step="0.01"' : ''} ${k === 'monthly' ? `id="ct-ch-m-${i}"` : ''}>`;
+  const pick = (i, rows, id) => `<select class="form-control" style="font-size:12px;padding:3px 6px;height:auto;max-width:260px;" onchange="ctChangeSet(${i}, 'id', this.value)">${rows.map(r => `<option value="${+r.id}" ${+r.id === +id ? 'selected' : ''}>${escHtml((r.group_name ? r.group_name + ' · ' : '') + r.name + (r.grade ? ' (' + r.grade + ')' : '') + ' — ' + ctMoney(r.monthly))}</option>`).join('')}</select>`;
+  const kindSel = (i, k) => `<select class="form-control" style="font-size:12px;padding:3px 6px;height:auto;" onchange="ctChangeSet(${i}, 'kind', this.value)">${CT_ITEM_KIND_ORDER.map(x => `<option value="${x}" ${x === k ? 'selected' : ''}>${CT_ITEM_KIND_LABELS[x]}</option>`).join('')}</select>`;
+  box.innerHTML = _ctChanges.length ? _ctChanges.map((c, i) => {
+    const label = (CT_CHANGE_OPS.find(o => o[0] === c.op) || ['', c.op])[1].replace(/ \(.*\)$/, '');
+    let f = '';
+    if (c.op === 'add_post') f = inp(i, 'group_name', c.group_name, 120, 'Post group') + inp(i, 'name', c.name, 160, 'Post') + inp(i, 'grade', c.grade, 50, 'Gr') + '<span>officers</span>' + inp(i, 'officers', c.officers, 60) + '<span>× R</span>' + inp(i, 'unit', c.unit, 90, 'per officer') + '<span>=</span>' + inp(i, 'monthly', c.monthly, 100);
+    else if (c.op === 'change_post') f = pick(i, ctActivePosts(), c.id) + '<span>officers</span>' + inp(i, 'officers', c.officers, 60) + '<span>× R</span>' + inp(i, 'unit', c.unit, 90) + '<span>=</span>' + inp(i, 'monthly', c.monthly, 100);
+    else if (c.op === 'remove_post') f = pick(i, ctActivePosts(), c.id);
+    else if (c.op === 'add_item') f = kindSel(i, c.kind) + inp(i, 'name', c.name, 160, 'Item') + '<span>qty</span>' + inp(i, 'quantity', c.quantity, 60) + '<span>× R</span>' + inp(i, 'unit', c.unit, 90, 'per unit') + '<span>=</span>' + inp(i, 'monthly', c.monthly, 100) + '<span>once-off R</span>' + inp(i, 'once_off', c.once_off, 90);
+    else if (c.op === 'change_item') f = pick(i, ctActiveItems(), c.id) + '<span>qty</span>' + inp(i, 'quantity', c.quantity, 60) + '<span>× R</span>' + inp(i, 'unit', c.unit, 90) + '<span>=</span>' + inp(i, 'monthly', c.monthly, 100);
+    else if (c.op === 'remove_item') f = pick(i, ctActiveItems(), c.id);
+    return `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:6px 8px;border:1px solid var(--border);border-radius:6px;margin-bottom:4px;font-size:12px;"><b style="min-width:92px;">${escHtml(label)}</b>${f}<button class="btn btn-ghost btn-sm" style="margin-left:auto;font-size:12px;color:var(--red);" onclick="ctChangeRemove(${i})" title="Drop this change">✕</button></div>`;
+  }).join('') : '<div style="font-size:12px;color:var(--text3);padding:4px 0;">No changes to the posts and items listed. A variation that only changes the money or the term needs none.</div>';
+  ctChangesTotal();
+}
+function ctChangesTotal() {
+  const el = document.getElementById('ct-ch-total'); if (!el) return;
+  const delta = Math.round(_ctChanges.reduce((a, c) => a + ctChangeDelta(c), 0) * 100) / 100, now = ctScopeTotal();
+  el.innerHTML = _ctChanges.length ? 'Monthly change from these changes: <b style="color:' + (delta < 0 ? '#991B1B' : '#166534') + ';">' + (delta > 0 ? '+ ' : '') + ctMoney(delta) + '</b> · ' + ctMoney(now) + ' now → <b>' + ctMoney(now + delta) + '</b> a month' : '';
+  const ch = document.getElementById('ct-v-change'), af = document.getElementById('ct-v-after');
+  if (ch && !ch.dataset.typed) ch.value = _ctChanges.length ? String(delta) : ch.value;
+  if (af && !af.dataset.typed) af.value = _ctChanges.length ? String(Math.round((now + delta) * 100) / 100) : af.value;
+}
+// A quoted variation: the issued proposal against the contract as it stands → the differences as changes.
+function ctChangesFromDoc(docId) {
+  const doc = ctDocById(docId); if (!doc) return;
+  const { posts, items } = ctScopeRowsFromDoc(doc, null);
+  const pk = r => [r.group_name || '', r.name || '', r.grade || ''].join('|').toLowerCase(), ik = r => [ctItemKind(r.kind), r.name || ''].join('|').toLowerCase();
+  const out = [];
+  const curP = new Map(ctActivePosts().map(r => [pk(r), r])), curI = new Map(ctActiveItems().map(r => [ik(r), r])), curK = new Map(ctActiveItems().filter(r => r.source_key).map(r => [String(r.source_key), r]));
+  const seenP = new Set(), seenI = new Set();   // seenI holds row ids: an item matches by its quote line key first, else by section and name
+  posts.forEach(p => { const k = pk(p), cur = curP.get(k); seenP.add(k);
+    if (!cur) out.push({ op: 'add_post', group_name: p.group_name || '', name: p.name, grade: p.grade || '', officers: p.officers, unit: p.unit, monthly: p.monthly, shift_rows: p.shift_rows });
+    else if (+cur.officers !== +p.officers || Math.abs((+cur.unit || 0) - (+p.unit || 0)) > 0.004 || Math.abs((+cur.monthly || 0) - p.monthly) > 0.004) { const c = { op: 'change_post' }; ctChangeTarget(c, cur); Object.assign(c, { officers: p.officers, unit: p.unit, monthly: p.monthly, shift_rows: p.shift_rows }); out.push(c); } });
+  ctActivePosts().forEach(r => { if (!seenP.has(pk(r))) { const c = { op: 'remove_post' }; ctChangeTarget(c, r); out.push(c); } });
+  items.forEach(p => { const cur = (p.source_key && curK.get(String(p.source_key))) || curI.get(ik(p)); if (cur) seenI.add(+cur.id);
+    if (!cur) out.push({ op: 'add_item', kind: p.kind, name: p.name, quantity: p.quantity, unit: p.unit, monthly: p.monthly, once_off: p.once_off, source_key: p.source_key });
+    else if (+cur.quantity !== +p.quantity || Math.abs((+cur.monthly || 0) - p.monthly) > 0.004) { const c = { op: 'change_item' }; ctChangeTarget(c, cur); Object.assign(c, { quantity: p.quantity, unit: p.unit, monthly: p.monthly }); out.push(c); } });
+  ctActiveItems().forEach(r => { if (!seenI.has(+r.id)) { const c = { op: 'remove_item' }; ctChangeTarget(c, r); out.push(c); } });
+  _ctChanges = out; _ctChangesDoc = +doc.id;
+  const ref = document.getElementById('ct-v-ref'); if (ref && !ref.value) ref.value = doc.proposal_ref || '';
+  const dt = document.getElementById('ct-v-date'); if (dt && doc.issued_at && !dt.dataset.typed) dt.value = String(doc.issued_at).slice(0, 10);
+  ctChangesRender();
+  showStatus(out.length ? out.length + ' difference' + (out.length === 1 ? '' : 's') + ' between ' + ctDocLabel(doc) + ' and the ' + oppKindWord() + ' listed' : ctDocLabel(doc) + ' matches the ' + oppKindWord() + ' as it stands');
+}
+function ctChangesClean() {
+  return _ctChanges.map(c => { const o = {}; Object.keys(c).forEach(k => { if (c[k] !== undefined) o[k] = c[k]; }); return o; });
+}
+function ctChangesValid() {
+  for (const c of _ctChanges) {
+    if ((c.op === 'add_post' || c.op === 'add_item') && !(c.name || '').trim()) return 'Name the ' + (c.op === 'add_post' ? 'post' : 'item') + ' being added';
+    if ((c.op === 'change_post' || c.op === 'remove_post' || c.op === 'change_item' || c.op === 'remove_item') && !c.id) return 'Pick the row the change applies to';
+    if (['officers', 'quantity', 'unit', 'monthly', 'once_off'].some(k => c[k] != null && Number.isNaN(+c[k]))) return 'The figures are numbers';
+  }
+  const ids = _ctChanges.filter(c => c.id).map(c => c.op.slice(-4) + c.id);
+  if (new Set(ids).size !== ids.length) return 'One row is changed twice in the list';
+  return '';
+}
+// Applies a saved variation's change list to the rows: adds open rows, removes close rows, changes close and reopen.
+async function ctScopeApplyChanges(v, changes) {
+  const now = new Date().toISOString(), me = currentUser.personId, day = v.effective_date, closeP = { status: 'removed', effective_to: day, removed_variation_id: v.id, updated_at: now, updated_by: me };
+  const addsP = [], addsI = [];
+  for (const c of changes) {
+    if (c.op === 'add_post') addsP.push({ deal_id: oppData.id, group_name: c.group_name || null, name: c.name, grade: c.grade || null, officers: +c.officers || 0, unit: c.unit == null ? null : +c.unit, monthly: +c.monthly || 0, shift_rows: c.shift_rows || null, status: 'active', effective_from: day, variation_id: v.id, source_doc_id: _ctChangesDoc, created_by: me });
+    else if (c.op === 'add_item') addsI.push({ deal_id: oppData.id, kind: ctItemKind(c.kind), source_key: c.source_key || null, name: c.name, quantity: +c.quantity || 0, unit: c.unit == null ? null : +c.unit, monthly: +c.monthly || 0, once_off: +c.once_off || 0, status: 'active', effective_from: day, variation_id: v.id, source_doc_id: _ctChangesDoc, created_by: me });
+    else if (c.op === 'remove_post') await api('contract_posts', 'PATCH', closeP, 'id=eq.' + c.id, { prefer: 'return=minimal' });
+    else if (c.op === 'remove_item') await api('contract_items', 'PATCH', closeP, 'id=eq.' + c.id, { prefer: 'return=minimal' });
+    else if (c.op === 'change_post') { const old = (_oppContract.posts || []).find(r => +r.id === +c.id) || {}; await api('contract_posts', 'PATCH', closeP, 'id=eq.' + c.id, { prefer: 'return=minimal' });
+      addsP.push({ deal_id: oppData.id, group_name: old.group_name || null, name: old.name || c.name, grade: old.grade || null, area: old.area || null, officers: +c.officers || 0, unit: c.unit == null ? null : +c.unit, monthly: +c.monthly || 0, shift_rows: c.shift_rows || old.shift_rows || null, source_post_id: old.source_post_id || null, source_doc_id: _ctChangesDoc || old.source_doc_id || null, status: 'active', effective_from: day, variation_id: v.id, note: 'changed by ' + (v.reference || 'variation'), created_by: me }); }
+    else if (c.op === 'change_item') { const old = (_oppContract.items || []).find(r => +r.id === +c.id) || {}; await api('contract_items', 'PATCH', closeP, 'id=eq.' + c.id, { prefer: 'return=minimal' });
+      addsI.push({ deal_id: oppData.id, kind: ctItemKind(old.kind || c.kind), source_key: old.source_key || null, name: old.name || c.name, quantity: +c.quantity || 0, unit: c.unit == null ? null : +c.unit, monthly: +c.monthly || 0, once_off: +(c.once_off != null ? c.once_off : old.once_off) || 0, source_doc_id: _ctChangesDoc || old.source_doc_id || null, status: 'active', effective_from: day, variation_id: v.id, note: 'changed by ' + (v.reference || 'variation'), created_by: me }); }
+  }
+  if (addsP.length) await api('contract_posts', 'POST', addsP, '', { prefer: 'return=minimal' });
+  if (addsI.length) await api('contract_items', 'POST', addsI, '', { prefer: 'return=minimal' });
+}
+// ── The revenue stream follows a variation (Richard's ruling 4) ───────────────────────────────────────────
+// From the effective month on, every month without actuals is scaled so the effective month reads the new
+// monthly; the escalation steps already on the stream keep their shape. One confirm; the lock on the secured
+// stream is the manual-edit lock, a variation is the approved way to revise it.
+async function ctStreamFollow(v) {
+  if (!v || v.correction || !oppData || !oppData.id) return;
+  const after = v.monthly_after != null ? +v.monthly_after : null, change = v.monthly_change != null ? +v.monthly_change : null;
+  if (after == null && change == null) return;
+  const effYM = String(v.effective_date || '').slice(0, 7); if (!effYM) return;
+  let sid, months;
+  try {
+    const streams = await api('revenue_streams', 'GET', null, 'deal_id=eq.' + oppData.id + '&stream_type=eq.opportunity&select=id', { silent: true });
+    sid = streams[0] && streams[0].id; if (!sid) return;
+    months = await api('revenue_stream_months', 'GET', null, 'stream_id=eq.' + sid + '&select=*&order=month.asc', { silent: true });
+  } catch (e) { return; }
+  const from = months.filter(m => m.month >= effYM);
+  if (!from.length) { showStatus('The revenue stream ends before ' + v.effective_date + '; nothing to revise.', 'error'); return; }
+  const base = from[0], oldBase = +base.opportunity_revenue || 0;
+  const newMonthly = after != null ? after : Math.round((oldBase + change) * 100) / 100;
+  if (Math.abs(newMonthly - oldBase) < 0.5) return;
+  const targets = from.filter(m => !m.is_actual_revenue);
+  if (!targets.length) { showStatus('Every month from ' + effYM + ' carries actuals; the stream was not changed.', 'error'); return; }
+  const factor = oldBase > 0 ? newMonthly / oldBase : null;
+  const fmtYM = ym => ppDate(ym + '-01').replace(/^\d+ /, '');
+  const skipped = from.length - targets.length;
+  const ok = await confirmDialog({ title: 'Revise the revenue stream from ' + fmtYM(base.month) + '?',
+    message: 'The Revenue Pipeline reads the ' + oppKindWord() + '\'s revenue stream. Set it to ' + ctMoney(newMonthly) + ' a month from ' + fmtYM(base.month) + (oldBase ? ' (was ' + ctMoney(oldBase) + ')' : '') + ' over ' + targets.length + ' month' + (targets.length === 1 ? '' : 's') + (factor && factor !== 1 && from.length > 1 ? ', keeping the escalation steps already on it' : '') + '.' + (skipped ? '\n\n' + skipped + ' month' + (skipped === 1 ? '' : 's') + ' with actuals recorded stay as they are.' : '') + '\n\nThe variation stays recorded either way.',
+    confirmLabel: 'Revise the stream', cancelLabel: 'Leave the stream' });
+  if (!ok) return;
+  const mp = oppData.margin_pct != null ? +oppData.margin_pct : null;
+  try {
+    for (const m of targets) {
+      const oldRev = +m.opportunity_revenue || 0;
+      const rev = factor ? Math.round(oldRev * factor) : Math.round(newMonthly);
+      const margin = oldRev > 0 && m.opportunity_margin != null ? Math.round(+m.opportunity_margin / oldRev * rev * 100) / 100 : (mp != null ? Math.round(rev * mp) / 100 : m.opportunity_margin);
+      await api('revenue_stream_months', 'PATCH', { opportunity_revenue: rev, opportunity_margin: margin }, 'id=eq.' + m.id, { prefer: 'return=minimal' });
+      m.opportunity_revenue = rev; m.opportunity_margin = margin;
+    }
+    try { await api('deal_variations', 'PATCH', { stream_written: true }, 'id=eq.' + v.id, { prefer: 'return=minimal' }); const vv = (_oppContract.vars || []).find(x => +x.id === +v.id); if (vv) vv.stream_written = true; } catch (e) {}
+    if (typeof oppMonths === 'object') { months.forEach(m => { oppMonths[m.month] = { revenue: m.opportunity_revenue, margin: m.opportunity_margin }; }); if (typeof buildRevGrid === 'function') { buildRevGrid(); if (typeof recalcGrid === 'function') recalcGrid(); } }
+    oppContractRender();   // the history row gains its "stream revised" tag
+    showStatus('Revenue stream revised from ' + fmtYM(base.month) + ': ' + ctMoney(newMonthly) + ' a month.');
+  } catch (e) { showStatus('The stream was not fully revised: ' + e.message, 'error'); }
 }
 let _teamMissing = false;   // the loaded deal_collaborators rows lack `team` (sql/add_collaborator_team.sql not run)
 const TEAM_MISSING_MSG = 'The delivery team needs sql/add_collaborator_team.sql on this database';
@@ -7764,7 +8181,7 @@ function applyOppReadOnly(level, why) {
   // (and, v7.9.82, the Files tab's — a signed contract arrives after securing).
   page.querySelectorAll('input, select, textarea').forEach(el => {
     const inEng = (engTab && engTab.contains(el)) || (filesTab && filesTab.contains(el));
-    if (el.closest('#opp-tab-contract')) return;   // v7.10.106: the Contract tab draws its controls by its own right
+    if (el.closest('#opp-tab-contract') || el.closest('#opp-tab-posts') || el.closest('#opp-tab-items')) return;   // v7.10.106 / v7.10.107: the contract tabs draw their controls by their own right
     el.disabled = level !== 'full' && !((level === 'engagement' || level === 'delivery') && inEng) && !(terms && TERMS_IDS.includes(el.id));
     if (el.classList.contains('rev-past')) el.disabled = true;   // v7.9.48: past months stay read-only
   });
@@ -24751,6 +25168,9 @@ async function runSecuredProcess(deal, prevStageId) {
     //    action (future authorisation workflow); until then the grid is read-only.
     await api('revenue_streams', 'PATCH', { locked: true }, `deal_id=eq.${deal.id}&stream_type=eq.opportunity`);
     oppRevLocked = true;
+
+    // 4. v7.10.107: the contract takes its posts and items from the latest issued proposal (once, silent when none).
+    await ctScopeSeedAtSecuring(deal);
   } catch (e) {
     showStatus('Secured process note: ' + e.message, 'error');
   }
