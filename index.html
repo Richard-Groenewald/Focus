@@ -1047,7 +1047,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
     <button class="btn btn-primary" id="login-setpw-btn" style="display:none;width:100%;justify-content:center;padding:11px;" onclick="submitNewPassword()">Set Password</button>
     <div style="margin-top:8px;">
               <div class="env-label" style="font-size:13px;font-weight:800;letter-spacing:0.08em;color:var(--navy);"></div>
-              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.112 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
+              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.114 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
             </div>
     <!-- PWA install: hidden automatically when already running as the installed app -->
     <div id="pwa-install-wrap" style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px;">
@@ -1087,7 +1087,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
       </div>
       <div style="margin-top:8px;display:flex;flex-direction:column;gap:3px;align-items:flex-start;">
         <div class="env-label" style="font-size:10px;font-weight:800;letter-spacing:0.08em;color:rgba(255,255,255,0.7);"></div>
-        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.112 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
+        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.114 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
       </div>
     </div>
   </aside>
@@ -16929,8 +16929,9 @@ async function ctScopeSeedAfterIssue(row, q) {
 // deal whose proposal was out could still show nothing. After the engagement is logged and before the stage question, an
 // issued proposal on a deal offers ONE dialog: the issued monthly total over the proposal's months from the deal's expected
 // start date (the first month of revenue — the grid opens from it; the quote's own start date when the deal has none),
-// escalated by the service type's default for that year, at the quote's margin → written as the opportunity stream,
-// replacing what the stream held (never when the deal is secured, the stream is locked, or a month carries an actual).
+// escalated by the service type's default for that year, at the quote's margin → written onto the stream the deal reads
+// (revStreamPick, v7.10.114), replacing what it held; on a secured contract with figures, replaced from the start date only
+// (earlier months and months with actuals stay); never on a locked open deal or over an open deal's actuals.
 // The deal's margin follows the quote's. Declining writes nothing; the generator still works as before.
 async function pgOfferStreamFromIssue(row, q) {
   q = q || pbQ;
@@ -16944,15 +16945,24 @@ async function pgOfferStreamFromIssue(row, q) {
     if (!deal) return;
     if (!allData['stages']) allData['stages'] = await apiGet('stages', 'select=*&order=sort_order.asc');
     if (!allData['stage_categories']) { try { allData['stage_categories'] = await apiGet('stage_categories', 'select=*'); } catch (e) { allData['stage_categories'] = []; } }
-    // v7.10.110: a secured deal's forecast is locked (runSecuredProcess) — unless it holds no figures at all, the case of a
-    // contract taken on after the fact (Richard 2026-12-28: pre-existing contracts re-proposed with a 1 July 2026 start):
-    // then the issued proposal may write it once. A secured stream with figures is never touched from here.
     const secured = dealIsSecuredStage(deal.stage_id) || (open && oppRevLocked);
-    if (secured) {
-      const st = await apiGet('revenue_streams', 'deal_id=eq.' + deal.id + '&stream_type=eq.opportunity&select=id');
-      const ms = st[0] ? await apiGet('revenue_stream_months', 'stream_id=eq.' + st[0].id + '&select=opportunity_revenue,is_actual_revenue') : [];
-      if (ms.some(m => +m.opportunity_revenue > 0 || m.is_actual_revenue)) return;
-    }
+    // v7.10.114: the stream the deal and the pipeline read (revStreamPick) — an imported contract's months are on its
+    // fulfilment stream; v7.10.110 looked at the opportunity stream alone, so on such a contract the issued figures went
+    // onto an empty stream nobody read while the imported figures stayed on show.
+    const allStreams = await apiGet('revenue_streams', 'deal_id=eq.' + deal.id + '&select=id,stream_type,locked&order=id.asc');
+    const allMonths = allStreams.length ? await apiGetAll('revenue_stream_months', 'stream_id=in.(' + allStreams.map(x => +x.id).join(',') + ')&select=id,stream_id,month,opportunity_revenue,opportunity_margin,secured_revenue,secured_margin,actual_revenue,is_actual_revenue&order=month.asc') : [];
+    allStreams.forEach(x => { x.months = allMonths.filter(m => +m.stream_id === +x.id); });
+    const picked = revStreamPick(allStreams);
+    const existing = picked ? picked.months : [];
+    const onFul = !!(picked && picked.stream_type === 'fulfilment');
+    const hasFig = existing.some(m => revMonthFig(m) > 0 || m.is_actual_revenue);
+    // A secured contract whose stream carries figures (an imported contract, or one secured in Focus): the issued figures
+    // REPLACE the stream from the contract's start date — earlier months stay as history, months with actuals stay (Richard
+    // 2026-12-29, the Welgedacht take-on). An empty secured stream is written once (v7.10.110). An unsecured deal's stream
+    // is replaced whole as before, unless a month carries an actual.
+    const fromStart = secured && hasFig;
+    if (!secured && picked && picked.locked) return;
+    if (!fromStart && existing.some(m => m.is_actual_revenue)) return;   // actuals recorded on an open deal: never overwritten from a proposal
     if (!allData['service_sub_all']) { try { allData['service_sub_all'] = await apiGet('service_sub', 'select=*&order=name.asc'); } catch (e) { allData['service_sub_all'] = []; } }
     if (!allData['quote_annual_escalations']) { try { allData['quote_annual_escalations'] = await apiGet('quote_annual_escalations', 'select=*&order=year'); } catch (e) { allData['quote_annual_escalations'] = []; } }
     const sub = (allData['service_sub_all'] || []).find(s => +s.id === +(deal.service_sub_id || q.service_sub_id)) || null;
@@ -16961,35 +16971,46 @@ async function pgOfferStreamFromIssue(row, q) {
     const esc = rsgDefaultEscalation(startDate, sub) || 0;
     const qm = pbNum(q.margin_pct), dm = pbNum(deal.margin_pct);
     const margin = qm > 0 ? qm : (dm > 0 ? dm : rsgDefaultMargin(sub));
-    const streams = await apiGet('revenue_streams', 'deal_id=eq.' + deal.id + '&stream_type=eq.opportunity&select=id,locked');
-    if (streams[0] && streams[0].locked && !secured) return;   // v7.10.110: an empty secured stream may be written once (above)
-    const existing = streams[0] ? await apiGet('revenue_stream_months', 'stream_id=eq.' + streams[0].id + '&select=id,month,opportunity_revenue,is_actual_revenue&order=month.asc') : [];
-    if (existing.some(m => m.is_actual_revenue)) return;   // actuals recorded: never overwritten from a proposal
     const rows = rsgStreamMonths(monthly, months, startDate, esc, margin);
-    const tcv = rows.reduce((t, r) => t + r.opportunity_revenue, 0);
-    const had = existing.filter(m => +m.opportunity_revenue > 0);
-    const hadTotal = had.reduce((t, m) => t + +m.opportunity_revenue, 0);
     const first = rows[0].month, last = rows[rows.length - 1].month;
+    const keepActual = fromStart ? existing.filter(m => m.month >= first && m.is_actual_revenue) : [];
+    const keptKeys = new Set(keepActual.map(m => m.month));
+    const writeRows = rows.filter(r => !keptKeys.has(r.month));
+    const tcv = writeRows.reduce((t, r) => t + r.opportunity_revenue, 0);
+    const replaced = existing.filter(m => revMonthFig(m) > 0 && (!fromStart || (m.month >= first && !m.is_actual_revenue)));
+    const replacedTotal = replaced.reduce((t, m) => t + revMonthFig(m), 0);
+    const earlier = fromStart ? existing.filter(m => m.month < first && revMonthFig(m) > 0) : [];
     const fmtYM = ym => pgFmtDate(ym + '-01').replace(/^1 /, '');
     const startNote = (q.contract_start_date && deal.start_date && q.contract_start_date.slice(0, 7) !== deal.start_date.slice(0, 7))
       ? '\n\nThe deal\'s expected start date is ' + pgFmtDate(deal.start_date) + ' and the quote\'s is ' + pgFmtDate(q.contract_start_date) + ': the stream follows the deal\'s, which is where the revenue grid opens.' : '';
+    const kind = fromStart ? (typeof oppKindWord === 'function' && open ? oppKindWord() : 'contract') : 'deal';
     const ok = await confirmDialog({
-      title: 'Write the revenue stream from ' + row.proposal_ref + '?',
-      message: 'The Revenue Pipeline reads the deal\'s revenue stream, not the proposal. Write the issued figures onto it?\n\n' +
+      title: (fromStart ? 'Replace the ' + kind + '\'s revenue stream from ' + fmtYM(first) + '?' : 'Write the revenue stream from ' + row.proposal_ref + '?'),
+      message: 'The Revenue Pipeline reads the ' + kind + '\'s revenue stream, not the proposal. Write the issued figures of ' + row.proposal_ref + ' onto it?\n\n' +
         pgMoney(monthly) + ' a month from ' + fmtYM(first) + ' to ' + fmtYM(last) + ' (' + months + ' months)' +
         (esc ? ', stepping up ' + esc + '% each ' + (appSettings['escalation_month'] || 'April') : ', no escalation') +
         ', at ' + margin + '% margin — ' + pgMoney(tcv) + ' over the term.' +
-        (had.length ? '\n\nThis REPLACES the ' + had.length + ' month' + (had.length === 1 ? '' : 's') + ' now on the stream (' + pgMoney(hadTotal) + ').' : '') +
+        (replaced.length ? '\n\nThis REPLACES the ' + replaced.length + ' month' + (replaced.length === 1 ? '' : 's') + (fromStart ? ' from ' + fmtYM(first) : '') + ' now on the stream (' + pgMoney(replacedTotal) + ')' + (onFul ? ', the figures imported with the contract' : '') + '.' : '') +
+        (earlier.length ? '\n\n' + earlier.length + ' earlier month' + (earlier.length === 1 ? '' : 's') + ' (before ' + fmtYM(first) + ') stay as history.' : '') +
+        (keepActual.length ? '\n\n' + keepActual.length + ' month' + (keepActual.length === 1 ? '' : 's') + ' with an actual recorded stay as they are.' : '') +
         (dm != null && Math.abs(dm - margin) > 0.004 ? '\n\nThe deal\'s margin ' + dm + '% becomes the quote\'s ' + margin + '%.' : '') + startNote,
-      confirmLabel: had.length ? 'Replace the stream' : 'Write the stream', cancelLabel: 'Leave it', danger: !!had.length });
+      confirmLabel: replaced.length ? 'Replace the stream' : 'Write the stream', cancelLabel: 'Leave it', danger: !!replaced.length });
     if (!ok) return;
-    let sid = streams[0] ? streams[0].id : null;
+    let sid = picked ? picked.id : null;
     if (!sid) { const made = await api('revenue_streams', 'POST', { deal_id: deal.id, stream_type: 'opportunity', locked: !!secured }, 'select=id'); sid = made[0].id; }   // v7.10.110: a secured deal's new stream is born locked
-    if (existing.length) await api('revenue_stream_months', 'DELETE', null, 'stream_id=eq.' + sid);
-    await api('revenue_stream_months', 'POST', rows.map(r => Object.assign({ stream_id: sid }, r)), '', { prefer: 'return=minimal' });
+    if (fromStart) {
+      const gone = existing.filter(m => m.month >= first && !m.is_actual_revenue).map(m => +m.id);
+      if (gone.length) await api('revenue_stream_months', 'DELETE', null, 'stream_id=eq.' + sid + '&id=in.(' + gone.join(',') + ')');
+    } else if (existing.length) await api('revenue_stream_months', 'DELETE', null, 'stream_id=eq.' + sid);
+    const payload = writeRows.map(r => Object.assign({ stream_id: sid }, r, onFul ? { secured_revenue: r.opportunity_revenue, secured_margin: r.opportunity_margin } : {}));
+    if (payload.length) await api('revenue_stream_months', 'POST', payload, '', { prefer: 'return=minimal' });
     if (dm == null || Math.abs(dm - margin) > 0.004) { try { await api('deals', 'PATCH', { margin_pct: margin }, 'id=eq.' + deal.id, { prefer: 'return=minimal' }); deal.margin_pct = margin; } catch (e) {} }
     if (open) {   // the deal page beneath follows: the grid, the generator's inputs, the margin box
-      oppMonths = {}; rows.forEach(r => { oppMonths[r.month] = { revenue: r.opportunity_revenue }; });
+      const keep = fromStart ? existing.filter(m => m.month < first || m.is_actual_revenue) : [];
+      oppMonths = {};
+      keep.forEach(m => { oppMonths[m.month] = { revenue: revMonthFig(m), margin: revMonthMar(m), actual: m.is_actual_revenue ? +m.actual_revenue : null, isActual: !!m.is_actual_revenue }; });
+      writeRows.forEach(r => { oppMonths[r.month] = { revenue: r.opportunity_revenue, margin: r.opportunity_margin }; });
+      if (oppStream && +oppStream.id === +sid) oppStream.months = keep.concat(payload); else if (!oppStream) oppStream = { id: sid, stream_type: 'opportunity', locked: !!secured, months: payload };
       const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
       set('opp-base-amount', monthly); set('opp-num-months', months); set('opp-escalation', esc); set('opp-margin-pct', margin);
       if (typeof _oppAsOpened === 'object' && _oppAsOpened) _oppAsOpened.margin_pct = margin;
@@ -16997,7 +17018,7 @@ async function pgOfferStreamFromIssue(row, q) {
       try { rsgRefresh(); } catch (e) {}
       _oppAutoSavedAny = true;
     }
-    showStatus('Revenue stream written from ' + row.proposal_ref + ': ' + pgMoney(tcv) + ' over ' + months + ' months', 'success');
+    showStatus('Revenue stream ' + (fromStart ? 'replaced from ' + fmtYM(first) : 'written') + ' from ' + row.proposal_ref + ': ' + pgMoney(tcv) + ' over ' + writeRows.length + ' months', 'success');
   } catch (e) { showStatus('Issued, but the revenue stream could not be written: ' + e.message, 'error'); }
 }
 async function pgOfferStageMove(q) {
