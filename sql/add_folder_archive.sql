@@ -36,7 +36,8 @@ ALTER TABLE attachments
   ADD COLUMN IF NOT EXISTS doc_ref       TEXT,
   ADD COLUMN IF NOT EXISTS doc_date      DATE,
   ADD COLUMN IF NOT EXISTS original_name TEXT,
-  ADD COLUMN IF NOT EXISTS name_kind     TEXT;
+  ADD COLUMN IF NOT EXISTS name_kind     TEXT,
+  ADD COLUMN IF NOT EXISTS hand_filed    BOOLEAN NOT NULL DEFAULT false;   -- v7.10.126: moved by hand, the archive pass leaves it
 
 DO $$
 BEGIN
