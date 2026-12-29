@@ -4240,6 +4240,7 @@ const PAGES = {
       { key: 'applies_to_contract',    label: 'Contract',    render: v => v ? '✓' : '' },
       { key: 'applies_to_project',     label: 'Project',     render: v => v ? '✓' : '' },
       { key: 'allows_custom',          label: 'Users add folders', render: v => v ? '✓' : '' },
+      { key: 'archive_older',          label: 'Newest at the top', render: (v, r) => v ? (r && r.keep_mode === 'month' ? '✓ latest month' : '✓ newest ' + Math.max(1, +(r && r.keep_newest) || 1)) : '' },   // v7.10.124
       { key: 'auto_source',            label: 'Auto-filled by', render: v => v ? escHtml(v) : '' },
       { key: 'sort_order',             label: 'Order' },
       { key: 'active',                 label: 'Active', render: v => v ? '<span class="badge badge-green">Active</span>' : '<span class="badge badge-gray">Inactive</span>' },
@@ -4251,7 +4252,11 @@ const PAGES = {
       { key: 'applies_to_opportunity', label: 'Offer on opportunities', type: 'checkbox', default: true },
       { key: 'applies_to_contract',    label: 'Offer on contracts',     type: 'checkbox', default: true },
       { key: 'applies_to_project',     label: 'Offer on projects',      type: 'checkbox', default: true },
-      { key: 'allows_custom',          label: 'Users may add their own folders under this one (main folders only)', type: 'checkbox' },
+      { key: 'allows_custom',          label: 'Users may add their own folders under this one (main folders only)', type: 'checkbox', default: true },
+      // v7.10.124: only the newest stay at the top; earlier files move to the deal's Older sub-folder by themselves
+      { key: 'archive_older',          label: 'Show only the newest at the top — earlier files move to an Older sub-folder automatically (main folders only)', type: 'checkbox', sinceSql: 'sql/add_folder_archive.sql' },
+      { key: 'keep_mode',              label: 'What stays at the top', type: 'select', options: ['count', 'month'], optionLabel: o => o === 'month' ? 'Everything from the latest month' : 'The newest few (the number below)', default: 'count', sinceSql: 'sql/add_folder_archive.sql' },
+      { key: 'keep_newest',            label: 'How many stay at the top (when "the newest few")', type: 'number', default: 1, sinceSql: 'sql/add_folder_archive.sql' },
       { key: 'auto_source',            label: 'Auto-filled by', type: 'select', options: ['', 'Proposals', 'Invoices'] },
       { key: 'sort_order',             label: 'Order', type: 'number' },
       { key: 'active',                 label: 'Active', type: 'checkbox', default: true },
@@ -6167,6 +6172,7 @@ async function saveRecord(e) {
     if (parent && parent.parent_id != null) { showStatus('Only one sub level: choose a main folder', 'error'); return; }
     if (editingId && F.some(x => +x.parent_id === +editingId)) { showStatus('This folder has subfolders of its own, so it must stay a main folder', 'error'); return; }
     body.allows_custom = false;
+    if ('archive_older' in body) body.archive_older = false;   // v7.10.124: only a main folder archives
   }
   if (currentPage === 'system_users' && !editingId) {
     const personId = body.person_id;
@@ -12489,11 +12495,27 @@ function _slPaint() {
 // Proposals lists the deal's issued proposal versions read-only (pgOpenIssued views the frozen
 // document; nothing is copied); Invoices has no routine in Focus yet and says so.
 // SQL: sql/add_attachments.sql. Absent tables → the tab says so and offers nothing.
+// v7.10.124 (Richard 2026-12-29 16:22 SAST: "under files, only want to see the most recent invoice(s),
+// older ones on request. same with proposals. would like the ability to create sub folders. older
+// invoices/proposals will be in sub folders. move automatically when new ones are created"):
+//  · a main folder marked `archive_older` (Proposals and Invoices by sql/add_folder_archive.sql) shows
+//    only its NEWEST `keep_newest` items (default 1) at the top — issued releases and attached files
+//    are two series, so the current release and the latest attached file both stay visible;
+//  · everything older sits in an "Older" sub-folder of this deal (`is_archive`), collapsed until the
+//    user opens it. Older issued releases are listed there read-only (nothing is copied); older
+//    attached files are MOVED there (folder_id) by `oppFilesArchive`, which runs after every load of
+//    the tab for a user who may upload — so a new upload, a new Issue, or simply opening the tab
+//    files the previous ones. A file that becomes the newest again is moved back to the top;
+//  · every main folder now offers "+ Folder" (allows_custom on all of them by the SQL; an admin may
+//    untick one) — still one sub level, a deal's own folders under a main folder.
+// Without the SQL (columns absent) nothing is archived and the tab behaves as before.
 const FILE_MAX_BYTES = 50 * 1024 * 1024, FILE_WARN_BYTES = 10 * 1024 * 1024;
 let oppFiles = [], _oppFilesDealId = null, oppFilesLevel = 'view', oppFilesMissing = false;
 let _oppFolders = [], _oppProposalDocs = [], _oppFilesPending = [], _oppFilesBusy = false;
 const _oppFolderClosed = new Set();   // folder ids the user collapsed (kept across deals in the session)
 let _oppFileMoving = null;            // attachment id whose Move select is open
+const _oppOlderOpen = new Set();      // v7.10.124: archive ("Older") folders the user opened (closed by default)
+let _oppArchiveDone = null;           // v7.10.124: deal id whose archive pass ran for this load
 const _mockFileBlobs = new Map();     // mock mode only: path -> Blob, lost on reload
 function _fmtBytes(n) {
   n = +n || 0;
@@ -12531,6 +12553,10 @@ async function oppFilesLoad() {
     if (!oppData || +oppData.id !== dealId) return;   // the user moved to another deal meanwhile
     oppFiles = rows || []; _oppFolders = folders || []; _oppProposalDocs = docs || [];
     _oppFilesDealId = dealId;
+    _oppArchiveDone = null;
+    oppFilesRender();                               // draw what is here, then file the older ones
+    await oppFilesArchive();                        // v7.10.124
+    if (!oppData || +oppData.id !== dealId) return;
   } catch (e) {
     if (!oppData || +oppData.id !== dealId) return;
     oppFilesMissing = /PGRST205|404/.test(String(e.message));
@@ -12550,7 +12576,7 @@ function _oppFolderTree() {
   const tree = [];
   mains.forEach(m => {
     const kids = _oppFolders.filter(k => +k.parent_id === +m.id && offered(k))
-      .sort((a, b) => (own(a) - own(b)) || ((+a.sort_order || 0) - (+b.sort_order || 0)) || String(a.name).localeCompare(String(b.name)));
+      .sort((a, b) => ((a.is_archive ? 1 : 0) - (b.is_archive ? 1 : 0)) || (own(a) - own(b)) || ((+a.sort_order || 0) - (+b.sort_order || 0)) || String(a.name).localeCompare(String(b.name)));
     if (offered(m) || kids.length) tree.push({ f: m, kids });
   });
   // Files whose folder vanished (or none): an Unfiled group so nothing is ever hidden.
@@ -12560,6 +12586,71 @@ function _oppFolderOptions(selected) {
   const tree = _oppFolderTree();
   return tree.map(n => `<option value="${+n.f.id}" ${+selected === +n.f.id ? 'selected' : ''}>${escHtml(n.f.name)}</option>`
     + n.kids.map(k => `<option value="${+k.id}" ${+selected === +k.id ? 'selected' : ''}>&nbsp;&nbsp;&nbsp;↳ ${escHtml(k.name)}</option>`).join('')).join('');
+}
+// v7.10.124: what an archiving main folder keeps at the top and what goes to its Older sub-folder.
+// Two series: this deal's attached files in the folder (and already in its Older folder), and the
+// issued releases of a Proposals folder. { on, keep, archive (the Older row or null), topFiles,
+// olderFiles, topDocs, olderDocs }.
+function _oppArchivePlan(main) {
+  const on = !!(main && main.deal_id == null && main.parent_id == null && main.archive_older);
+  const archive = on ? _oppFolders.find(k => k.is_archive && +k.parent_id === +main.id && k.deal_id != null && (!oppData || +k.deal_id === +oppData.id)) || null : null;
+  if (!on) return { on: false, keep: 0, archive: null, topFiles: [], olderFiles: [], topDocs: [], olderDocs: [] };
+  const keep = Math.max(1, +main.keep_newest || 1);
+  const byMonth = main.keep_mode === 'month';   // Richard 2026-12-29 17:14 SAST: invoices — "everything from the latest month"
+  const t = x => x ? (Date.parse(x) || 0) : Date.now();   // a row not yet stamped by the database counts as now
+  const ym = x => { const d = new Date(t(x)); return d.getFullYear() * 100 + d.getMonth(); };
+  const split = (rows, dateOf) => {
+    if (!rows.length) return [[], []];
+    if (!byMonth) return [rows.slice(0, keep), rows.slice(keep)];
+    const m = ym(dateOf(rows[0]));   // the month of the newest item, in the browser's time zone
+    const top = rows.filter(r => ym(dateOf(r)) === m);
+    return [top, rows.filter(r => !top.includes(r))];
+  };
+  const fd = x => x.doc_date || x.uploaded_at;   // v7.10.124: an invoice files by its own date
+  const files = oppFiles.filter(x => +x.folder_id === +main.id || (archive && +x.folder_id === +archive.id))
+    .sort((a, b) => t(fd(b)) - t(fd(a)) || (+b.id - +a.id));
+  const docs = main.auto_source === 'Proposals' ? _oppProposalDocs.slice().sort((a, b) => t(b.issued_at) - t(a.issued_at) || (+b.id - +a.id)) : [];
+  const [topFiles, olderFiles] = split(files, fd);
+  const [topDocs, olderDocs] = split(docs, d => d.issued_at);
+  return { on: true, keep, byMonth, archive, topFiles, olderFiles, topDocs, olderDocs };
+}
+// Move the older attached files of every archiving folder into this deal's Older sub-folder (made
+// on first need), and a file that is newest again back to the top. Once per load, uploaders only;
+// a database without the columns never gets here (archive_older is undefined → plan.on false).
+async function oppFilesArchive() {
+  if (!oppData || !oppData.id || _oppFilesDealId !== +oppData.id || !_oppFilesCanUpload()) return false;
+  if (_oppArchiveDone === +oppData.id) return false;
+  _oppArchiveDone = +oppData.id;
+  const dealId = +oppData.id;
+  let moved = 0;
+  for (const main of _oppFolders.filter(f => f.deal_id == null && f.parent_id == null && f.archive_older)) {
+    const plan = _oppArchivePlan(main);
+    const down = plan.olderFiles.filter(x => !plan.archive || +x.folder_id !== +plan.archive.id);
+    const up = plan.archive ? plan.topFiles.filter(x => +x.folder_id === +plan.archive.id) : [];
+    if (!down.length && !up.length) continue;
+    try {
+      let archive = plan.archive;
+      if (down.length && !archive) {
+        const rows = await api('attachment_folders', 'POST', { name: 'Older', parent_id: +main.id, deal_id: dealId, is_archive: true, sort_order: 999, created_by: (currentUser && currentUser.personId) || null });
+        archive = rows && rows[0]; if (!archive) continue;
+        _oppFolders.push(archive);
+      }
+      if (down.length) {
+        await api('attachments', 'PATCH', { folder_id: +archive.id }, 'deal_id=eq.' + dealId + '&id=in.(' + down.map(x => +x.id).join(',') + ')');
+        down.forEach(x => { x.folder_id = +archive.id; }); moved += down.length;
+      }
+      if (up.length) {
+        await api('attachments', 'PATCH', { folder_id: +main.id }, 'deal_id=eq.' + dealId + '&id=in.(' + up.map(x => +x.id).join(',') + ')');
+        up.forEach(x => { x.folder_id = +main.id; }); moved += up.length;
+      }
+    } catch (e) { console.warn('[files] archive pass', e); }
+  }
+  if (!oppData || +oppData.id !== dealId) return false;
+  return moved > 0;
+}
+function oppOlderToggle(key) {
+  if (_oppOlderOpen.has(key)) _oppOlderOpen.delete(key); else _oppOlderOpen.add(key);
+  oppFilesRender();
 }
 function oppFilesRender() {
   const box = document.getElementById('opp-files');
@@ -12580,18 +12671,19 @@ function oppFilesRender() {
   const shownIds = new Set(tree.flatMap(n => [+n.f.id, ...n.kids.map(k => +k.id)]));
   const unfiled = oppFiles.filter(x => !shownIds.has(+x.folder_id));
   const fileRow = (x, indent) => `<div style="display:flex;align-items:center;gap:10px;padding:6px 10px 6px ${indent}px;border-bottom:1px solid var(--border);">
-      <div style="flex:1;min-width:0;"><a href="#" onclick="event.preventDefault(); ${fvCanView(x.file_name, x.mime_type) ? 'oppFileView' : 'oppFileDownload'}(${+x.id})" title="${fvCanView(x.file_name, x.mime_type) ? 'View' : 'Download'}" style="color:#003057;font-weight:600;">${escHtml(x.file_name)}</a>${x.note ? `<div style="font-size:11px;color:var(--text3);">${escHtml(x.note)}</div>` : ''}</div>
-      <div style="font-size:12px;color:var(--text2);white-space:nowrap;">${_fmtBytes(x.size_bytes)} · ${escHtml(who(x.uploaded_by))} · ${x.uploaded_at ? new Date(x.uploaded_at).toLocaleDateString('en-ZA') : '—'}</div>
+      <div style="flex:1;min-width:0;"><a href="#" onclick="event.preventDefault(); ${fvCanView(x.file_name, x.mime_type) ? 'oppFileView' : 'oppFileDownload'}(${+x.id})" title="${fvCanView(x.file_name, x.mime_type) ? 'View' : 'Download'}${x.original_name && x.original_name !== x.file_name ? ' — loaded as ' + escAttr(x.original_name) : ''}" style="color:#003057;font-weight:600;">${escHtml(x.file_name)}</a>${x.name_kind === 'generated' ? ' <span style="font-size:10px;font-weight:700;color:#8A6D3B;margin-left:6px;">FOCUS INVOICE</span>' : ''}${x.note ? `<div style="font-size:11px;color:var(--text3);">${escHtml(x.note)}</div>` : ''}</div>
+      <div style="font-size:12px;color:var(--text2);white-space:nowrap;" title="${x.doc_date ? 'Invoice date ' + x.doc_date + ' · uploaded ' : ''}${x.uploaded_at ? new Date(x.uploaded_at).toLocaleDateString('en-ZA') : ''}">${_fmtBytes(x.size_bytes)} · ${escHtml(who(x.uploaded_by))} · ${x.doc_date ? escHtml(x.doc_date) : x.uploaded_at ? new Date(x.uploaded_at).toLocaleDateString('en-ZA') : '—'}</div>
       ${_oppFileMoving === +x.id
         ? `<select class="form-control" style="width:200px;" onchange="oppFileMove(${+x.id}, this.value)"><option value="">— move to —</option>${_oppFolderOptions(null)}</select><button type="button" class="btn btn-ghost btn-sm" onclick="_oppFileMoving=null; oppFilesRender();">×</button>`
         : `${fvCanView(x.file_name, x.mime_type) ? `<button type="button" class="btn btn-ghost btn-sm" onclick="oppFileView(${+x.id})" title="View in Focus without downloading">View</button>` : ''}<button type="button" class="btn btn-ghost btn-sm" onclick="oppFileDownload(${+x.id})">Download</button>${canUp ? `<button type="button" class="btn btn-ghost btn-sm" onclick="_oppFileMoving=${+x.id}; oppFilesRender();">Move</button>` : ''}${canRemove(x) ? `<button type="button" class="btn btn-ghost btn-sm" style="color:var(--red);" onclick="oppFileRemove(${+x.id})">Remove</button>` : ''}`}
     </div>`;
-  const autoRows = (f, indent) => {
+  const autoRows = (f, indent, docs) => {
     if (f.auto_source === 'Proposals') {
-      if (!_oppProposalDocs.length) return `<div style="padding:6px 10px 6px ${indent}px;font-size:12px;color:var(--text3);border-bottom:1px solid var(--border);">Issued proposals appear here automatically.</div>`;
+      docs = docs || _oppProposalDocs;   // v7.10.124: an archiving folder passes the newest only
+      if (!docs.length) return _oppProposalDocs.length ? '' : `<div style="padding:6px 10px 6px ${indent}px;font-size:12px;color:var(--text3);border-bottom:1px solid var(--border);">Issued proposals appear here automatically.</div>`;
       // v7.10.102: a Word-template proposal's issued FILE (docx_path) is what the folder offers first — the
       // frozen HTML is only its outline. Label = the release number when the row carries one.
-      return _oppProposalDocs.map(d => {
+      return docs.map(d => {
         const label = (d.release_no ? 'Release ' + String(d.release_no).padStart(3, '0') + ' · ' : '') + (d.proposal_ref || 'Proposal') + (d.release_no ? '' : ' v' + d.version);
         const open = d.docx_path ? `pgViewDocx(${+d.id})` : `pgOpenIssued(${+d.id})`;   // v7.10.113: the name VIEWS the Word file; the Word button downloads it
         return `<div style="display:flex;align-items:center;gap:10px;padding:6px 10px 6px ${indent}px;border-bottom:1px solid var(--border);background:#FBF8F2;">
@@ -12603,7 +12695,7 @@ function oppFilesRender() {
           <button type="button" class="btn btn-ghost btn-sm" onclick="pgOpenIssued(${+d.id})" title="${d.docx_path ? 'The frozen outline of this release' : 'The frozen document'}">${d.docx_path ? 'Summary' : 'View'}</button>
         </div>`; }).join('');
     }
-    if (f.auto_source === 'Invoices') return `<div style="padding:6px 10px 6px ${indent}px;font-size:12px;color:var(--text3);border-bottom:1px solid var(--border);">Invoices will be filed here automatically once Focus raises them — until then, attach them here directly.</div>`;
+    if (f.auto_source === 'Invoices' && !oppFiles.some(x => +x.folder_id === +f.id)) return `<div style="padding:6px 10px 6px ${indent}px;font-size:12px;color:var(--text3);border-bottom:1px solid var(--border);">Invoices will be filed here automatically once Focus raises them — until then, attach them here directly.${f.archive_older ? (f.keep_mode === 'month' ? ' Only the latest month\'s stay' : ' Only the newest ' + (Math.max(1, +f.keep_newest || 1) > 1 ? Math.max(1, +f.keep_newest || 1) + ' stay' : 'one stays')) + ' here; earlier ones move to Older.' : ''}</div>`;
     return '';
   };
   const countIn = f => oppFiles.filter(x => +x.folder_id === +f.id).length + (f.auto_source === 'Proposals' ? _oppProposalDocs.length : 0);
@@ -12616,11 +12708,28 @@ function oppFilesRender() {
       <span style="display:inline-block;width:12px;color:#003057;">${closed ? '▸' : '▾'}</span>
       <span style="font-weight:700;color:#003057;${depth ? '' : 'text-transform:uppercase;font-size:12px;letter-spacing:.04em;'}">📁 ${escHtml(f.name)}</span>
       <span style="font-size:11px;color:var(--text3);">${count || ''}</span>
-      ${own ? '<span style="font-size:10px;color:var(--text3);">this deal only</span>' : ''}
+      ${f.is_archive ? '<span style="font-size:10px;color:var(--text3);">earlier ones, filed automatically</span>' : own ? '<span style="font-size:10px;color:var(--text3);">this deal only</span>' : ''}
       <span style="flex:1;"></span>
       ${canUp ? `<label onclick="event.stopPropagation();" class="btn btn-ghost btn-sm" style="margin:0;cursor:pointer;">Upload here<input type="file" multiple style="display:none;" onchange="oppFilesPicked(this.files, ${+f.id}); this.value='';"></label>` : ''}
+      ${canUp && !depth && f.auto_source === 'Invoices' && _invColsKnown() && oppFiles.some(x => !x.name_kind && (+x.folder_id === +f.id || _oppFolders.some(k => +k.id === +x.folder_id && +k.parent_id === +f.id))) ? `<button type="button" class="btn btn-ghost btn-sm" onclick="event.stopPropagation(); invTidy(${+f.id})" title="Read each invoice's number and date and give it the standard name">Tidy names</button>` : ''}
       ${canUp && !depth && f.allows_custom ? `<button type="button" class="btn btn-ghost btn-sm" onclick="event.stopPropagation(); oppFolderAdd(${+f.id})">+ Folder</button>` : ''}
       ${canUp && own && !count ? `<button type="button" class="btn btn-ghost btn-sm" style="color:var(--red);" onclick="event.stopPropagation(); oppFolderRemove(${+f.id})">Remove folder</button>` : ''}
+    </div>`;
+  };
+  // v7.10.124: the Older sub-folder of an archiving main folder — a real row once a file was moved,
+  // a virtual one while only older issued releases exist. Closed until opened; "Show" opens it.
+  const olderBar = (main, plan, count) => {
+    const real = plan.archive;
+    const key = real ? String(+real.id) : 'older-' + (+main.id);
+    const open = _oppOlderOpen.has(key);
+    const dropAttrs = canUp && real ? `ondragover="event.preventDefault(); this.style.outline='2px dashed #C3B091';" ondragleave="this.style.outline='';" ondrop="event.preventDefault(); this.style.outline=''; oppFilesPicked(event.dataTransfer.files, ${+real.id});"` : '';
+    return `<div ${dropAttrs} onclick="oppOlderToggle('${key}')" style="display:flex;align-items:center;gap:8px;padding:7px 10px 7px 34px;cursor:pointer;background:#F4F6F9;border-bottom:1px solid var(--border);">
+      <span style="display:inline-block;width:12px;color:#003057;">${open ? '▾' : '▸'}</span>
+      <span style="font-weight:700;color:#003057;">📁 Older</span>
+      <span style="font-size:11px;color:var(--text3);">${count || ''}</span>
+      <span style="font-size:10px;color:var(--text3);">earlier ${main.auto_source === 'Invoices' ? 'invoices' : main.auto_source === 'Proposals' ? 'proposals' : 'files'}, filed automatically</span>
+      <span style="flex:1;"></span>
+      ${open ? '' : `<button type="button" class="btn btn-ghost btn-sm" onclick="event.stopPropagation(); oppOlderToggle('${key}')">Show</button>`}
     </div>`;
   };
   let html = '';
@@ -12628,9 +12737,24 @@ function oppFilesRender() {
     const kidsCount = n.kids.reduce((t, k) => t + countIn(k), 0);
     html += folderBar(n.f, 0, countIn(n.f) + kidsCount);
     if (_oppFolderClosed.has(+n.f.id)) return;
-    html += autoRows(n.f, 34);
-    html += oppFiles.filter(x => +x.folder_id === +n.f.id).map(x => fileRow(x, 34)).join('');
+    const plan = _oppArchivePlan(n.f);
+    if (plan.on) {
+      // the newest at the top; everything earlier under Older (the real Older row is drawn here, not with the kids)
+      html += autoRows(n.f, 34, plan.topDocs);
+      html += plan.topFiles.map(x => fileRow(x, 34)).join('');   // wherever the row sits until the archive pass has run
+      const olderFiles = plan.olderFiles;
+      const olderCount = plan.olderDocs.length + plan.olderFiles.length;
+      if (olderCount) {
+        html += olderBar(n.f, plan, olderCount);
+        const key = plan.archive ? String(+plan.archive.id) : 'older-' + (+n.f.id);
+        if (_oppOlderOpen.has(key)) html += autoRows(n.f, 58, plan.olderDocs) + olderFiles.map(x => fileRow(x, 58)).join('');
+      }
+    } else {
+      html += autoRows(n.f, 34);
+      html += oppFiles.filter(x => +x.folder_id === +n.f.id).map(x => fileRow(x, 34)).join('');
+    }
     n.kids.forEach(k => {
+      if (plan.on && plan.archive && +k.id === +plan.archive.id) return;   // drawn above as Older
       html += folderBar(k, 1, countIn(k));
       if (_oppFolderClosed.has(+k.id)) return;
       html += autoRows(k, 58) + oppFiles.filter(x => +x.folder_id === +k.id).map(x => fileRow(x, 58)).join('');
@@ -12642,7 +12766,9 @@ function oppFilesRender() {
     html += `<div style="padding:7px 10px;background:#E9EEF4;font-weight:700;color:#003057;text-transform:uppercase;font-size:12px;letter-spacing:.04em;border-bottom:1px solid var(--border);">📁 Unfiled <span style="font-size:11px;color:var(--text3);text-transform:none;">${unfiled.length}</span></div>`
       + unfiled.map(x => fileRow(x, 34)).join('');
   }
-  const intro = canUp ? `<div style="font-size:12px;color:var(--text3);margin-bottom:8px;">Drop files on a folder, or use <strong>Upload here</strong>. Up to 50 MB a file; anything over 10 MB asks you to confirm first.</div>` : '';
+  const archiving = _oppFolders.filter(f => f.deal_id == null && f.parent_id == null && f.archive_older && f.active !== false)
+    .map(f => f.name + (f.keep_mode === 'month' ? ' shows the latest month only' : ' shows the newest ' + (Math.max(1, +f.keep_newest || 1) > 1 ? Math.max(1, +f.keep_newest || 1) + ' only' : 'only')));
+  const intro = canUp ? `<div style="font-size:12px;color:var(--text3);margin-bottom:8px;">Drop files on a folder, or use <strong>Upload here</strong>. Up to 50 MB a file; anything over 10 MB asks you to confirm first.${archiving.length ? ' ' + archiving.join(', ') + ' — earlier ones move to an <strong>Older</strong> sub-folder by themselves.' : ''}</div>` : '';
   box.innerHTML = intro + '<div id="opp-files-queue"></div>'
     + (html ? `<div style="border:1px solid var(--border);border-radius:8px;overflow:hidden;">${html}</div>` : msg('No folders are set up — Admin → File Folders.'));
   _oppFilesQueueRender();
@@ -12655,7 +12781,8 @@ function oppFolderToggle(id) {
 async function oppFolderAdd(parentId) {
   const parent = _oppFolders.find(f => +f.id === +parentId);
   if (!parent || !parent.allows_custom || !oppData || !oppData.id) return;
-  const name = ((await promptDialog({ title: 'New folder in ' + parent.name, message: 'A folder for this deal only.', placeholder: 'Folder name' })) || '').trim();
+  const name = ((await promptDialog({ title: 'New folder in ' + parent.name, message: 'A sub-folder of ' + parent.name + ' for this deal only.', placeholder: 'Folder name' })) || '').trim();
+  if (name && name.toLowerCase() === 'older' && parent.archive_older) { showStatus('Older is kept by Focus itself — earlier files move there on their own', 'error'); return; }
   if (!name) return;
   if (_oppFolders.some(f => +f.parent_id === +parentId && String(f.name).toLowerCase() === name.toLowerCase())) { showStatus('That folder already exists here', 'error'); return; }
   try {
@@ -12698,10 +12825,12 @@ async function oppFilesPicked(list, folderId) {
       message: large.map(x => x.name + ' (' + _fmtBytes(x.size) + ')').join(', ') + (large.length > 1 ? ' are' : ' is') + ' over 10 MB. Large files are slow to upload and download for everyone. Attach anyway?',
       confirmLabel: 'Attach' })) ok = ok.filter(x => x.size <= FILE_WARN_BYTES);
   if (!ok.length) return;
-  const other = _oppFolders.find(f => f.parent_id == null && f.deal_id == null && f.allows_custom && f.active !== false);
+  const mains = _oppFolders.filter(f => f.parent_id == null && f.deal_id == null && f.active !== false);
+  const other = mains.find(f => /^other$/i.test(String(f.name || ''))) || mains.find(f => f.allows_custom && !f.auto_source) || mains.find(f => f.allows_custom);
   const target = folderId || (other && other.id) || '';
-  ok.forEach(file => _oppFilesPending.push({ file, folder_id: target ? String(target) : '', note: '', pct: null }));
+  ok.forEach(file => _oppFilesPending.push({ file, folder_id: target ? String(target) : '', note: '', pct: null, inv: null }));
   _oppFilesQueueRender();
+  _oppFilesPending.forEach(p => { if (p.folder_id && _invFolderIs(p.folder_id)) invQueueRead(p); });   // v7.10.124
 }
 function _oppFilesQueueRender() {
   const q = document.getElementById('opp-files-queue');
@@ -12712,7 +12841,10 @@ function _oppFilesQueueRender() {
     <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--text3);margin-bottom:6px;">Ready to attach</div>
     ${_oppFilesPending.map((p, i) => `<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px;flex-wrap:wrap;">
       <div style="flex:1;min-width:200px;font-size:13px;font-weight:600;color:#003057;">${escHtml(p.file.name)} <span style="font-weight:400;color:var(--text3);">${_fmtBytes(p.file.size)}</span></div>
-      <select class="form-control" style="width:200px;" ${dis} onchange="_oppFilesPending[${i}].folder_id=this.value;"><option value="">— folder —</option>${_oppFolderOptions(p.folder_id)}</select>
+      <select class="form-control" style="width:200px;" ${dis} onchange="_oppFilesPending[${i}].folder_id=this.value; if (_invFolderIs(this.value)) invQueueRead(_oppFilesPending[${i}]); else _oppFilesQueueRender();"><option value="">— folder —</option>${_oppFolderOptions(p.folder_id)}</select>
+      ${p.folder_id && _invFolderIs(p.folder_id) ? `<input type="text" class="form-control" style="width:120px;" placeholder="Invoice no" ${dis} value="${escAttr((p.inv && p.inv.ref) || '')}" oninput="_oppFilesPending[${i}].inv=Object.assign(_oppFilesPending[${i}].inv||{}, {ref:this.value.trim().toUpperCase()}); _invQueueName(${i})" title="The invoice number${p.inv && p.inv.busy ? ' — reading the file…' : ''}">
+      <input type="date" class="form-control" style="width:150px;" ${dis} value="${escAttr((p.inv && p.inv.date) || '')}" oninput="_oppFilesPending[${i}].inv=Object.assign(_oppFilesPending[${i}].inv||{}, {date:this.value, from:'typed'}); _invQueueName(${i})" title="${p.inv && p.inv.from === 'name' ? 'Month from the file name — the day is a guess, check it' : p.inv && p.inv.from === 'file' ? 'Read from the file' : 'The invoice date'}">
+      <span data-inv-queue-name="${i}" style="flex-basis:100%;font-size:11px;color:${p.inv && p.inv.busy ? 'var(--text3)' : '#003057'};padding-left:4px;">${p.inv && p.inv.busy ? 'Reading the invoice…' : (p.inv && p.inv.ref && p.inv.date ? 'Will be stored as ' + escHtml(invStdName(p.inv.ref, p.inv.date, invClientName(), p.file.name)) + (p.inv.from === 'name' ? ' (date from the file name — check the day)' : '') : 'Enter the invoice number and date to store it under the standard name')}</span>` : ''}
       <input type="text" class="form-control" style="width:220px;" placeholder="Note (optional)" ${dis} value="${escAttr(p.note)}" oninput="_oppFilesPending[${i}].note=this.value;">
       ${p.pct != null ? `<span style="width:60px;text-align:right;font-size:12px;color:var(--text2);">${p.pct}%</span>` : `<button type="button" class="btn btn-ghost btn-sm" ${dis} onclick="_oppFilesPending.splice(${i},1); _oppFilesQueueRender();">×</button>`}
     </div>`).join('')}
@@ -12720,6 +12852,12 @@ function _oppFilesQueueRender() {
   </div>`;
 }
 // PUT with progress (fetch cannot report upload progress).
+function _invQueueName(i) {   // v7.10.124: the standard-name line under a queued invoice follows the boxes
+  const p = _oppFilesPending[i]; const el = document.querySelector(`[data-inv-queue-name="${i}"]`); if (!p || !el) return;
+  const ok = p.inv && p.inv.ref && p.inv.date;
+  el.textContent = ok ? 'Will be stored as ' + invStdName(p.inv.ref, p.inv.date, invClientName(), p.file.name) : 'Enter the invoice number and date to store it under the standard name';
+  el.style.color = ok ? '#003057' : 'var(--text3)';
+}
 function _putWithProgress(url, file, onPct) {
   return new Promise((resolve, reject) => {
     const x = new XMLHttpRequest();
@@ -12741,6 +12879,8 @@ async function _filesSignUpload(dealId, file) {
 async function oppFilesUpload() {
   if (_oppFilesBusy || !_oppFilesPending.length || !oppData || !oppData.id) return;
   if (_oppFilesPending.some(p => !p.folder_id)) { showStatus('Choose a folder for every file', 'error'); return; }
+  if (_oppFilesPending.some(p => _invFolderIs(p.folder_id) && p.inv && p.inv.busy)) { showStatus('Still reading an invoice — a moment', 'error'); return; }
+  if (_oppFilesPending.some(p => _invFolderIs(p.folder_id) && !(p.inv && p.inv.ref && p.inv.date))) { showStatus('Every invoice needs its invoice number and date', 'error'); return; }
   const dealId = +oppData.id;
   _oppFilesBusy = true; _oppFilesQueueRender();
   let done = 0;
@@ -12751,12 +12891,20 @@ async function oppFilesUpload() {
       const signed = await _filesSignUpload(dealId, p.file);
       if (MOCK) _mockFileBlobs.set(signed.path, p.file);
       else await _putWithProgress(signed.uploadUrl, p.file, pct => { p.pct = pct; _oppFilesQueueRender(); });
-      await api('attachments', 'POST', {
+      const row = {
         deal_id: dealId, folder_id: +p.folder_id,
         file_name: p.file.name, mime_type: p.file.type || null, size_bytes: p.file.size,
         storage_path: signed.path, note: (p.note || '').trim() || null,
         uploaded_by: (currentUser && currentUser.personId) || null,
-      });
+      };
+      const inv = _invFolderIs(p.folder_id) && p.inv && p.inv.ref && p.inv.date ? p.inv : null;   // v7.10.124: the standard name
+      if (inv) Object.assign(row, { file_name: invStdName(inv.ref, inv.date, invClientName(), p.file.name), original_name: p.file.name, doc_ref: inv.ref, doc_date: inv.date, name_kind: 'loaded' });
+      try { await api('attachments', 'POST', row); }
+      catch (e) {   // a database without sql/add_folder_archive.sql: keep the file under its own name
+        if (!inv || !/doc_ref|original_name|name_kind|doc_date|PGRST204|42703/.test(String(e.message))) throw e;
+        delete row.original_name; delete row.doc_ref; delete row.doc_date; delete row.name_kind; row.file_name = p.file.name;
+        await api('attachments', 'POST', row);
+      }
       _oppFilesPending.shift(); done++;
     }
     showStatus(done + ' file' + (done > 1 ? 's' : '') + ' attached');
@@ -12786,6 +12934,301 @@ async function oppFileDownload(id) {
     a.href = url; a.download = (f && f.file_name) || '';
     document.body.appendChild(a); a.click(); a.remove();
   } catch (e) { showStatus('Download failed: ' + e.message, 'error'); }
+}
+// ── v7.10.124: INVOICES — NUMBER AND DATE READ FROM THE FILE, ONE STANDARD NAME ───────────────
+// Richard 2026-12-29 17:27 SAST: "read them and create a standardised name that we will always use.
+// make loaded standard names different from generated (by you eventually) invoices". A file put into
+// the Invoices folder is read in the browser (invPdfText: the PDF's content streams inflated with
+// DecompressionStream, the text operators collected — no library, nothing leaves the browser) and
+// invGuess takes the invoice number and the invoice date from the text, else from the file name
+// (Pastel exports name the month: "May'18", "October'2026"). The person confirms or corrects both
+// before the upload. The row is stored under the STANDARD NAME for a LOADED invoice —
+//   {number} - {client} - {invoice date}.pdf      e.g.  INV22634 - Welgedacht HOA - 2026-10-25.pdf
+// with the file's own name kept in original_name, doc_ref / doc_date on the row and name_kind
+// 'loaded'. An invoice Focus itself raises one day takes name_kind 'generated' and a Focus reference
+// in front (FI-{YY}-{CLIENT}-{SEQ}), so the two are told apart at a glance. The Older rule files an
+// invoice by its own date (doc_date) rather than the upload day. The Invoices folder bar offers
+// "Tidy names" while it holds files without a number / date: Focus reads each, shows old → new
+// names with the number and date editable, and renames only what is ticked.
+// SQL: sql/add_folder_archive.sql (doc_ref, doc_date, original_name, name_kind on attachments).
+const INV_MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+async function oppFileBlob(id) {
+  const f = oppFiles.find(x => +x.id === +id);
+  if (MOCK) { const blob = f && _mockFileBlobs.get(f.storage_path); if (!blob) throw new Error('Mock mode keeps files only until a reload'); return blob; }
+  const r = await apiGet('files', 'download=' + (+id));
+  if (!r || !r.ok || !r.url) throw new Error((r && r.error) || 'Could not fetch the file');
+  const resp = await fetch(r.url); if (!resp.ok) throw new Error('the file store answered ' + resp.status);
+  return resp.blob();
+}
+function _invLatin1(bytes) { let s = ''; for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 32768)); return s; }
+// Inflate one PDF stream (zlib, else raw deflate). Chromium's DecompressionStream can sit forever on a
+// damaged stream, so each try is raced against a short timeout and gives '' rather than hanging the tab.
+async function _invInflate(bytes) {
+  for (const fmt of ['deflate', 'deflate-raw']) {
+    try {
+      const out = await Promise.race([
+        new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream(fmt))).arrayBuffer(),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 2500)),
+      ]);
+      return _invLatin1(new Uint8Array(out));
+    } catch (e) { if (e && e.message === 'timeout') return null; }
+  }
+  return null;
+}
+// A ToUnicode CMap (bfchar / bfrange) → Map of 2-byte code → text. Microsoft Print to PDF, which Pastel's
+// invoices come through, writes Type0 fonts whose strings are glyph ids; the CMap is the only way back to letters.
+function _invCMap(src) {
+  const map = new Map();
+  const hex2str = h => { let s = ''; for (let k = 0; k + 4 <= h.length; k += 4) s += String.fromCharCode(parseInt(h.slice(k, k + 4), 16)); return s; };
+  let m;
+  const rc = /beginbfchar([\s\S]*?)endbfchar/g;
+  while ((m = rc.exec(src))) { const pairs = m[1].match(/<[0-9a-fA-F]+>\s*<[0-9a-fA-F]*>/g) || []; pairs.forEach(pr => { const h = pr.match(/<([0-9a-fA-F]*)>/g).map(x => x.slice(1, -1)); map.set(parseInt(h[0], 16), hex2str(h[1])); }); }
+  const rr = /beginbfrange([\s\S]*?)endbfrange/g;
+  while ((m = rr.exec(src))) {
+    const re = /<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*(<[0-9a-fA-F]*>|\[[^\]]*\])/g; let r;
+    while ((r = re.exec(m[1]))) {
+      const lo = parseInt(r[1], 16), hi = Math.min(parseInt(r[2], 16), lo + 65535);
+      if (r[3][0] === '[') { const list = (r[3].match(/<([0-9a-fA-F]*)>/g) || []).map(x => hex2str(x.slice(1, -1))); for (let c = lo; c <= hi && c - lo < list.length; c++) map.set(c, list[c - lo]); }
+      else { const base = hex2str(r[3]); if (!base) continue; const last = base.charCodeAt(base.length - 1); for (let c = lo; c <= hi; c++) map.set(c, base.slice(0, -1) + String.fromCharCode(last + (c - lo))); }
+    }
+  }
+  return map;
+}
+async function invPdfText(blob) {
+  if (typeof DecompressionStream !== 'function' || !blob) return '';
+  const raw = _invLatin1(new Uint8Array(await blob.arrayBuffer()));
+  if (!/^%PDF/.test(raw)) return '';
+  // Objects: number → { dict, body (stream data, trimmed to /Length) }.
+  const objs = new Map();
+  const ro = /(\d+)\s+0\s+obj\b/g; let m;
+  while ((m = ro.exec(raw))) {
+    const at = m.index + m[0].length;
+    const endobj = raw.indexOf('endobj', at); const st = raw.indexOf('stream', at);
+    const hasStream = st >= 0 && (endobj < 0 || st < endobj) && /^stream\r?\n/.test(raw.slice(st, st + 8));
+    const dict = raw.slice(at, hasStream ? st : (endobj < 0 ? at : endobj));
+    let body = null;
+    if (hasStream) {
+      const s0 = st + (/^stream\r\n/.test(raw.slice(st, st + 8)) ? 8 : 7);
+      const e0 = raw.indexOf('endstream', s0); body = raw.slice(s0, e0 < 0 ? raw.length : e0).replace(/\r?\n$/, '');
+      const len = /\/Length\s+(\d+)(?!\s+0\s+R)/.exec(dict); if (len && +len[1] > 0 && +len[1] <= body.length) body = body.slice(0, +len[1]);
+    }
+    objs.set(+m[1], { dict, body });
+  }
+  const inflated = new Map();
+  const data = async n => {
+    if (inflated.has(n)) return inflated.get(n);
+    const o = objs.get(n); let out = null;
+    if (o && o.body != null) {
+      if (/\/FlateDecode/.test(o.dict)) out = await _invInflate(Uint8Array.from(o.body, c => c.charCodeAt(0) & 255));
+      else if (!/\/Filter/.test(o.dict)) out = o.body;
+    }
+    inflated.set(n, out); return out;
+  };
+  // Fonts: object → CMap (null when the font has no ToUnicode).
+  const cmaps = new Map();
+  const fontMap = async n => {
+    if (cmaps.has(n)) return cmaps.get(n);
+    const o = objs.get(n); let cm = null;
+    if (o) { const tu = /\/ToUnicode\s+(\d+)\s+0\s+R/.exec(o.dict); const src = tu ? await data(+tu[1]) : null; if (src) cm = _invCMap(src); cm = { map: cm, type0: /\/Subtype\s*\/Type0/.test(o.dict) }; }
+    cmaps.set(n, cm); return cm;
+  };
+  const fontsIn = async dict => {   // /Resources (inline or indirect) → { F1: fontObj }
+    let res = dict; const rr = /\/Resources\s+(\d+)\s+0\s+R/.exec(dict); if (rr && objs.get(+rr[1])) res = objs.get(+rr[1]).dict;
+    const fd = /\/Font\s*<<([\s\S]*?)>>/.exec(res); let fontDict = fd ? fd[1] : '';
+    const fr = /\/Font\s+(\d+)\s+0\s+R/.exec(res); if (!fd && fr && objs.get(+fr[1])) fontDict = objs.get(+fr[1]).dict;
+    const out = {}; const rf = /\/(\w+)\s+(\d+)\s+0\s+R/g; let f; while ((f = rf.exec(fontDict))) out[f[1]] = await fontMap(+f[2]);
+    return out;
+  };
+  const parts = []; const seen = new Set(); let budget = 400;
+  for (const [n, o] of objs) {
+    if (!/\/Type\s*\/Page\b/.test(o.dict) || budget-- <= 0) continue;
+    const fonts = await fontsIn(o.dict);
+    const cl = /\/Contents\s+(\[[^\]]*\]|\d+\s+0\s+R)/.exec(o.dict); if (!cl) continue;
+    const ids = (cl[1].match(/(\d+)\s+0\s+R/g) || []).map(x => parseInt(x, 10));
+    const page = [];
+    for (const id of ids) { seen.add(id); const src = await data(id); if (src) page.push(invContentText(src, fonts)); }
+    parts.push(page.join(' '));
+  }
+  if (!parts.length) {   // no page tree found: every stream with text operators, fonts by name across the file
+    const fonts = await fontsIn(raw.slice(0, 200000));
+    for (const [n, o] of objs) { if (seen.has(n) || o.body == null || budget-- <= 0) continue; if (/\/Subtype\s*\/Image|\/FontFile|\/ObjStm|\/XRef|\/ICCBased|\/Metadata|\/Length1/.test(o.dict)) continue; const src = await data(n); if (src && /\b(Tj|TJ)\b/.test(src)) parts.push(invContentText(src, fonts)); }
+  }
+  // The document's Title too (an Excel print carries the workbook's name, often with the month): invGuess reads a "Title:" line.
+  const ti = /\/Title\s*\(((?:\\.|[^\\)])*)\)/.exec(raw);
+  if (ti) { let t = ti[1].replace(/\\([()\\])/g, '$1'); if (t.charCodeAt(0) === 0xFE && t.charCodeAt(1) === 0xFF) { let u = ''; for (let k = 2; k + 1 < t.length; k += 2) u += String.fromCharCode((t.charCodeAt(k) << 8) | t.charCodeAt(k + 1)); t = u; } parts.unshift('Title: ' + t); }
+  return parts.join('\n');
+}
+// The text a content stream shows: literal and hex strings of Tj / TJ / ' / " operators, a space
+// between runs, a new line at each text move. `fonts` maps the resource name set by Tf to its CMap:
+// a Type0 font's strings are 2-byte codes looked up there; with no CMap, the glyph-id + 29 rule of a
+// standard TrueType font is tried; a simple font's bytes are taken as Latin-1.
+function invContentText(src, fonts) {
+  fonts = fonts || {};
+  let out = '', i = 0, lastName = null, cur = null; const n = src.length;
+  const emit = s => {
+    if (cur && cur.type0) {
+      let t = '';
+      for (let k = 0; k + 1 < s.length; k += 2) {
+        const code = (s.charCodeAt(k) << 8) | s.charCodeAt(k + 1);
+        if (cur.map) { const u = cur.map.get(code); if (u != null) t += u; }
+        else if (code >= 3 && code + 29 < 127) t += String.fromCharCode(code + 29);
+      }
+      out += t;
+    } else out += s;
+  };
+  while (i < n) {
+    const c = src[i];
+    if (c === '(') {
+      let depth = 1, s = ''; i++;
+      while (i < n && depth) {
+        const ch = src[i];
+        if (ch === '\\') {
+          const nx = src[i + 1]; i += 2;
+          if (nx === 'n' || nx === 'r' || nx === 't') s += cur && cur.type0 ? '\u0000' : ' ';
+          else if (nx >= '0' && nx <= '7') { let oct = nx; while (oct.length < 3 && src[i] >= '0' && src[i] <= '7') oct += src[i++]; s += String.fromCharCode(parseInt(oct, 8)); }
+          else if (nx === '\n' || nx === '\r') { /* line continuation */ } else s += nx;
+          continue;
+        }
+        if (ch === '(') depth++; else if (ch === ')') { depth--; if (!depth) { i++; break; } }
+        s += ch; i++;
+      }
+      emit(s); continue;
+    }
+    if (c === '<' && src[i + 1] !== '<') {
+      const j = src.indexOf('>', i); if (j < 0) break;
+      const hex = src.slice(i + 1, j).replace(/\s+/g, ''); i = j + 1;
+      if (hex.length % 2 === 0 && hex.length <= 4000 && /^[0-9a-f]*$/i.test(hex)) { let s = ''; for (let k = 0; k < hex.length; k += 2) s += String.fromCharCode(parseInt(hex.slice(k, k + 2), 16)); emit(s); }
+      continue;
+    }
+    if (c === '/') { const mm = /^\/([^\s\/\[\]<>(){}]*)/.exec(src.slice(i, i + 80)); lastName = mm ? mm[1] : null; i += mm ? mm[0].length : 1; continue; }
+    if (c === '-' || c === '.' || (c >= '0' && c <= '9')) {
+      const mm = /^-?\d*\.?\d+/.exec(src.slice(i, i + 24));
+      if (mm) { if (+mm[0] < -180) out += ' '; i += mm[0].length; continue; }
+    }
+    if (/[A-Za-z'"*]/.test(c)) {
+      const mm = /^[A-Za-z'"*]+/.exec(src.slice(i, i + 12)); const op = mm[0]; i += op.length;
+      if (op === 'Tf') cur = lastName != null && fonts[lastName] ? fonts[lastName] : null;
+      else if (op === 'Tj' || op === 'TJ' || op === "'" || op === '"') out += ' ';
+      else if (op === 'ET' || op === 'Td' || op === 'TD' || op === 'T*' || op === 'Tm') out += '\n';
+      continue;
+    }
+    i++;
+  }
+  return out;
+}
+function invParseDate(s) {
+  let m, y, mo, d;
+  if ((m = /^(\d{4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})$/.exec(s))) { y = +m[1]; mo = +m[2]; d = +m[3]; }
+  else if ((m = /^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})$/.exec(s))) { d = +m[1]; mo = +m[2]; y = +m[3]; if (y < 100) y += 2000; if (mo > 12 && d <= 12) { const t = mo; mo = d; d = t; } }
+  else if ((m = /^(\d{1,2})\s+([A-Za-z]{3,9})\.?\s+(\d{4})$/.exec(s))) { d = +m[1]; mo = INV_MONTHS.indexOf(m[2].toLowerCase().slice(0, 3)) + 1; y = +m[3]; }
+  if (!y || !mo || mo > 12 || !d || d > 31 || y < 2000 || y > 2100) return null;
+  return y + '-' + String(mo).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+}
+// { ref, date, period, from } — ref from the name's leading number, else the text; the date from a
+// "date" label in the text, else any date in the text, else the month the name carries (day 1).
+function invGuess(name, text) {
+  const t = String(text || '').replace(/[\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ');
+  const nm = String(name || '').replace(/\.[a-z0-9]+$/i, '');
+  let ref = null, m;
+  const REF = '((?:INV|IC|CN|CR)\\s?-?\\s?\\d{4,}|[A-Z]{2,4}\\d{4,})';   // a known prefix, or letters run straight into the digits (never "Date 2026")
+  if ((m = new RegExp('^\\s*' + REF, 'i').exec(nm))) ref = m[1];
+  if (!ref && (m = new RegExp('(?:tax\\s+invoice|invoice|credit\\s+note|cr\\.?\\s*note)\\s*(?:no\\.?|number|nr\\.?|#)?\\s*[:\\-]?\\s*' + REF, 'i').exec(t))) ref = m[1];
+  if (!ref && (m = new RegExp('(?:number|no\\.?|nr\\.?)\\s*[:\\-]?\\s*' + REF, 'i').exec(t))) ref = m[1];
+  if (!ref && (m = /\b(INV\s?\d{4,}|IC\s?\d{5,})\b/i.exec(t))) ref = m[1];
+  if (ref) ref = ref.replace(/[\s\-]/g, '').toUpperCase();
+  let date = null, from = null;
+  const DATE = '(\\d{4}[\\/\\-.]\\d{1,2}[\\/\\-.]\\d{1,2}|\\d{1,2}[\\/\\-.]\\d{1,2}[\\/\\-.]\\d{2,4}|\\d{1,2}\\s+[A-Za-z]{3,9}\\.?\\s+\\d{4})';
+  const near = new RegExp('(?:invoice\\s+)?date[^0-9a-z]{0,24}' + DATE, 'i').exec(t);
+  if (near) { date = invParseDate(near[1]); if (date) from = 'file'; }
+  if (!date) { const any = new RegExp(DATE).exec(t); if (any) { date = invParseDate(any[1]); if (date) from = 'file'; } }
+  let period = null;
+  const title = (/Title:\s*([^\n]*)/.exec(String(text || '')) || [])[1] || '';
+  const MON = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*'?\s*(\d{4}|\d{2})\b/i;
+  if ((m = MON.exec(nm)) || (m = MON.exec(title))) {
+    let y = +m[2]; if (y < 100) y += 2000;
+    period = y + '-' + String(INV_MONTHS.indexOf(m[1].toLowerCase().slice(0, 3)) + 1).padStart(2, '0');
+  }
+  if (!date && period) { date = period + '-01'; from = 'name'; }
+  return { ref, date, period, from };
+}
+function invClientName() { const org = (allData['organisations'] || []).find(o => +o.id === +(oppData && oppData.org_id)); return org ? org.name : ''; }
+function invStdName(ref, date, client, origName) {
+  const ext = (/\.[a-z0-9]{2,5}$/i.exec(origName || '') || ['.pdf'])[0].toLowerCase();
+  const clean = s => String(s || '').replace(/[\\\/:*?"<>|]/g, '').replace(/\s+/g, ' ').trim();
+  return [clean(ref), clean(client), date].filter(Boolean).join(' - ') + ext;
+}
+function _invFolderIs(folderId) { const f = _oppFolders.find(x => +x.id === +folderId); if (!f) return false; if (f.auto_source === 'Invoices') return true; const p = f.parent_id != null ? _oppFolders.find(x => +x.id === +f.parent_id) : null; return !!(p && p.auto_source === 'Invoices'); }
+function _invColsKnown() { return oppFiles.some(x => 'doc_ref' in x); }   // the rows carry the v7.10.124 columns
+// A queued file bound for Invoices: read it once and fill the number / date boxes.
+async function invQueueRead(p) {
+  if (p.inv && p.inv.read) return;
+  p.inv = Object.assign(p.inv || {}, { read: true, busy: true });
+  _oppFilesQueueRender();
+  let text = '';
+  try { if (/\.pdf$/i.test(p.file.name)) text = await invPdfText(p.file); } catch (e) { console.warn('[invoices] read', e); }
+  const g = invGuess(p.file.name, text);
+  p.inv.busy = false;
+  if (!p.inv.ref && g.ref) p.inv.ref = g.ref;
+  if (!p.inv.date && g.date) { p.inv.date = g.date; p.inv.from = g.from; }
+  _oppFilesQueueRender();
+}
+// The Tidy names pass over the invoices already in a folder (and its Older): read each, show
+// old → new, rename what is ticked.
+async function invTidy(mainId) {
+  const main = _oppFolders.find(f => +f.id === +mainId); if (!main || !_oppFilesCanUpload()) return;
+  const kids = _oppFolders.filter(k => +k.parent_id === +main.id).map(k => +k.id);
+  const rows = oppFiles.filter(x => (+x.folder_id === +main.id || kids.includes(+x.folder_id)) && !x.name_kind);
+  if (!rows.length) { showStatus('Every invoice here already has its number and date', 'info'); return; }
+  const client = invClientName();
+  const items = rows.map(x => ({ x, ref: '', date: '', from: null, busy: true, on: true }));
+  const draw = () => showModal(`<div class="modal-overlay" style="z-index:100000;" onclick="if(event.target===this) closeModal()">
+    <div class="modal" style="width:min(1100px,96vw);">
+      <div class="modal-header"><div class="modal-title">Tidy invoice names — ${escHtml(main.name)}</div><button class="modal-close" onclick="closeModal()">×</button></div>
+      <div class="modal-body" style="max-height:70vh;overflow:auto;">
+        <div style="font-size:12px;color:var(--text3);margin-bottom:8px;">Focus read each file for its invoice number and date. Correct anything it got wrong; a row without both is left as it is. The standard name is <strong>number - client - invoice date</strong>; the file's own name is kept on the row.</div>
+        <table class="data-table" style="width:100%;font-size:12px;"><thead><tr><th style="width:28px;"></th><th>Now</th><th style="width:130px;">Invoice no</th><th style="width:150px;">Invoice date</th><th>New name</th></tr></thead><tbody>
+        ${items.map((it, i) => { const nn = it.ref && it.date ? invStdName(it.ref, it.date, client, it.x.file_name) : ''; return `<tr>
+          <td><input type="checkbox" ${it.on ? 'checked' : ''} onchange="_invTidyItems[${i}].on=this.checked"></td>
+          <td style="word-break:break-all;">${escHtml(it.x.file_name)}${it.busy ? ' <span style="color:var(--text3);">reading…</span>' : ''}</td>
+          <td><input type="text" class="form-control" style="width:120px;" value="${escAttr(it.ref)}" oninput="_invTidyItems[${i}].ref=this.value.trim().toUpperCase(); _invTidyName(${i})"></td>
+          <td><input type="date" class="form-control" style="width:140px;" value="${escAttr(it.date)}" title="${it.from === 'name' ? 'Month from the file name — the day is a guess' : it.from === 'file' ? 'Read from the file' : ''}" oninput="_invTidyItems[${i}].date=this.value; _invTidyName(${i})"></td>
+          <td data-inv-new="${i}" style="word-break:break-all;color:${nn ? '#003057' : 'var(--text3)'};">${nn ? escHtml(nn) : (it.busy ? '' : 'needs a number and a date')}</td></tr>`; }).join('')}
+        </tbody></table>
+      </div>
+      <div class="modal-footer"><span style="flex:1;font-size:12px;color:var(--text3);" id="inv-tidy-note"></span><button class="btn btn-secondary" onclick="closeModal()">Cancel</button><button class="btn btn-primary" id="inv-tidy-apply" onclick="invTidyApply(${+main.id})" ${items.some(i => i.busy) ? 'disabled' : ''}>Rename the ticked</button></div>
+    </div></div>`);
+  window._invTidyItems = items;
+  draw();
+  for (const it of items) {
+    try { const blob = await oppFileBlob(it.x.id); const text = /\.pdf$/i.test(it.x.file_name) ? await invPdfText(blob) : ''; const g = invGuess(it.x.file_name, text); it.ref = g.ref || ''; it.date = g.date || ''; it.from = g.from; }
+    catch (e) { const g = invGuess(it.x.file_name, ''); it.ref = g.ref || ''; it.date = g.date || ''; it.from = g.from; }
+    it.busy = false;
+    if (!document.getElementById('inv-tidy-apply')) return;   // closed meanwhile
+    draw();
+  }
+}
+function _invTidyName(i) {
+  const it = window._invTidyItems && window._invTidyItems[i]; if (!it) return;
+  const el = document.querySelector(`[data-inv-new="${i}"]`); if (!el) return;
+  const nn = it.ref && it.date ? invStdName(it.ref, it.date, invClientName(), it.x.file_name) : '';
+  el.textContent = nn || 'needs a number and a date'; el.style.color = nn ? '#003057' : 'var(--text3)';
+}
+async function invTidyApply(mainId) {
+  const items = (window._invTidyItems || []).filter(it => it.on && it.ref && it.date);
+  if (!items.length) { showStatus('Nothing ticked has both a number and a date', 'error'); return; }
+  const btn = document.getElementById('inv-tidy-apply'); if (btn) { btn.disabled = true; btn.textContent = 'Renaming…'; }
+  const client = invClientName(); let done = 0;
+  try {
+    for (const it of items) {
+      const body = { file_name: invStdName(it.ref, it.date, client, it.x.file_name), doc_ref: it.ref, doc_date: it.date, name_kind: 'loaded' };
+      if (!it.x.original_name) body.original_name = it.x.file_name;
+      await api('attachments', 'PATCH', body, 'id=eq.' + (+it.x.id) + '&deal_id=eq.' + (+oppData.id));
+      Object.assign(it.x, body); done++;
+    }
+    showStatus(done + ' invoice' + (done > 1 ? 's' : '') + ' renamed');
+  } catch (e) { showStatus('Renaming stopped: ' + e.message + (done ? ' (' + done + ' done)' : ''), 'error'); }
+  closeModal();
+  await oppFilesLoad();
 }
 // ── v7.10.113: VIEW A FILE WITHOUT DOWNLOADING IT ─────────────────────────────────────────────
 // Richard 2026-12-29: "for files available on focus, I want the ability to view without downloading.
