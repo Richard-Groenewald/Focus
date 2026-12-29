@@ -1049,7 +1049,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
     <button class="btn btn-primary" id="login-setpw-btn" style="display:none;width:100%;justify-content:center;padding:11px;" onclick="submitNewPassword()">Set Password</button>
     <div style="margin-top:8px;">
               <div class="env-label" style="font-size:13px;font-weight:800;letter-spacing:0.08em;color:var(--navy);"></div>
-              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.118 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
+              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.121 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
             </div>
     <!-- PWA install: hidden automatically when already running as the installed app -->
     <div id="pwa-install-wrap" style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px;">
@@ -1089,7 +1089,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
       </div>
       <div style="margin-top:8px;display:flex;flex-direction:column;gap:3px;align-items:flex-start;">
         <div class="env-label" style="font-size:10px;font-weight:800;letter-spacing:0.08em;color:rgba(255,255,255,0.7);"></div>
-        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.118 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
+        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.121 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
       </div>
     </div>
   </aside>
@@ -7553,8 +7553,8 @@ function ctScopeRowsFromDoc(doc, from) {
   const pr = ctDocPricing(doc) || {}, posts = [], items = [];
   (pr.groups || []).forEach(g => {
     (g.posts || []).forEach(p => {
-      if (!g.other) posts.push({ group_name: g.name || null, name: p.name || 'Post', grade: p.grade || null, officers: +p.officers || 0, qty: p.qty != null ? +p.qty : null, unit: p.unit != null ? +p.unit : null, monthly: +p.monthly || 0, shift_rows: Array.isArray(p.shift_rows) ? p.shift_rows : null, source_post_id: p.post_id || null, source_doc_id: doc.id, status: 'active', effective_from: from || null, note: null });
-      else items.push({ kind: ctItemKind(g.kind), source_key: p.key || null, name: p.name || 'Item', quantity: +p.qty || 0, unit: p.unit != null ? +p.unit : null, monthly: p.absorbed ? 0 : (+p.monthly || 0), once_off: +(p.once_off || 0) || 0, source_doc_id: doc.id, status: 'active', effective_from: from || null, note: p.absorbed ? 'absorbed into the post rates' + (p.amount ? ' (' + ctMoney(p.amount) + ' a month)' : '') : null });
+      if (!g.other) posts.push({ group_name: g.name || null, name: p.name || 'Post', grade: p.grade || null, officers: +p.officers || 0, qty: p.qty != null ? +p.qty : null, unit: p.unit != null ? +p.unit : null, monthly: +p.monthly || 0, shift_rows: ctDocShiftRows(p), source_post_id: p.post_id || p.postId || null, source_doc_id: doc.id, status: 'active', effective_from: from || null, note: null });
+      else items.push({ kind: ctItemKind(g.kind), source_key: p.key || null, name: p.name || 'Item', quantity: +p.qty || 0, unit: p.unit != null ? +p.unit : null, monthly: p.absorbed ? 0 : (+p.monthly || 0), once_off: +(p.once_off != null ? p.once_off : p.onceOff) || 0, source_doc_id: doc.id, status: 'active', effective_from: from || null, note: p.absorbed ? 'absorbed into the post rates' + (p.amount ? ' (' + ctMoney(p.amount) + ' a month)' : '') : null });
     });
   });
   return { posts, items };
@@ -7611,6 +7611,44 @@ function ctSince(r) {   // "1 Mar 2026 · VO-01" / "1 Mar 2026 · P-26-ACM-CR-01
   return escHtml([d, src].filter(Boolean).join(' · ')) || '<span style="color:var(--text3);">—</span>';
 }
 function ctUntil(r) { const d = r.effective_to ? ppDate(r.effective_to) : ''; const src = r.removed_variation_id ? ctVarLabel(r.removed_variation_id) : ''; return escHtml([d, src].filter(Boolean).join(' · ')); }
+// An issued document's pricing is pgPricing()'s shape (shiftRows, postId, onceOff — camelCase); a calculation
+// snapshot's is snake_case. v7.10.119: both are read, so a contract row keeps its shift rows either way.
+function ctDocShiftRows(p) { const r = Array.isArray(p.shift_rows) ? p.shift_rows : (Array.isArray(p.shiftRows) ? p.shiftRows : null); return r && r.length ? r : null; }
+// A contract post's shift rows: its own, else (rows loaded before v7.10.119 carry none) the matching post of the
+// issued document it came from, found by the quote post id.
+function ctPostShiftRows(p) {
+  if (Array.isArray(p.shift_rows) && p.shift_rows.length) return p.shift_rows;
+  const doc = p.source_doc_id ? ctDocById(p.source_doc_id) : null, pr = doc ? ctDocPricing(doc) : null;
+  if (!pr || !p.source_post_id) return null;
+  for (const g of (pr.groups || [])) { if (g.other) continue; for (const q of (g.posts || [])) { if (+(q.post_id || q.postId) === +p.source_post_id) return ctDocShiftRows(q); } }
+  return null;
+}
+// v7.10.119 (Richard 2026-12-29: "posts under contracts should be shown with shift schedule per post, like in quote
+// tool"): the quote tool's own per-post shift table (renderShiftTable's columns Weekdays · Saturdays · Sundays · PH,
+// No. / Start / End, a row per shift), read-only, rebuilt from the row's shift rows (label, start, end, officers,
+// days, ph / phText). Weekdays split into the five days when a shift staffs them differently.
+function ctShiftGridHtml(rows) {
+  if (!Array.isArray(rows) || !rows.length) return '<div style="font-size:11.5px;color:var(--text3);padding:2px 0 4px;">No shift schedule on this post.</div>';
+  const cell = {}, labels = {}, idx = [];
+  const put = (s, d, r) => { cell[s + '|' + d] = { num: +r.officers || 0, start: r.start || '', end: r.end || '' }; };
+  rows.forEach((r, i) => {
+    const s = r.s != null ? +r.s : i + 1;
+    if (!idx.includes(s)) idx.push(s); labels[s] = r.label || labels[s] || ('Shift ' + s);
+    (Array.isArray(r.days) ? r.days : []).forEach(d => put(s, d, r));
+    if (r.ph) put(s, 'public_holiday', r);
+    else if (r.phText) { const m = /(\d+)\s+officer[s]?\s+(\d\d:\d\d)[–-](\d\d:\d\d)/.exec(r.phText); if (m) cell[s + '|public_holiday'] = { num: +m[1], start: m[2], end: m[3] }; }
+  });
+  idx.sort((a, b) => a - b);
+  const same = idx.every(s => { const m = cell[s + '|monday']; return PB_WEEKDAYS.every(d => { const v = cell[s + '|' + d]; return (!m && !v) || (m && v && v.num === m.num && v.start === m.start && v.end === m.end); }); });
+  const groups = (same ? [{ label: 'Weekdays', d: 'monday' }] : PB_WEEKDAYS.map(d => ({ label: PB_DAY_LABELS[d], d }))).concat([{ label: 'Saturdays', d: 'saturday' }, { label: 'Sundays', d: 'sunday' }, { label: 'PH', d: 'public_holiday' }]);
+  let h = '<div class="pb-shift-table-wrap"><table class="pb-shift-table" style="margin:2px 0 6px;"><thead><tr class="day-group"><th rowspan="2">Shift</th>' + groups.map(g => '<th colspan="3">' + escHtml(g.label) + '</th>').join('') + '</tr><tr class="col-headers">' + groups.map(() => '<th>No.</th><th>Start</th><th>End</th>').join('') + '</tr></thead><tbody>';
+  idx.forEach(s => {
+    h += '<tr><td class="shift-label">' + escHtml(labels[s]) + '</td>' + groups.map(g => { const v = cell[s + '|' + g.d];
+      return v && v.num > 0 ? '<td style="padding:2px 6px;font-weight:600;">' + v.num + '</td><td style="padding:2px 6px;">' + escHtml(v.start) + '</td><td style="padding:2px 6px;">' + escHtml(v.end) + '</td>'
+        : '<td style="padding:2px 6px;background:#eae8e3;color:#9aa0a6;">0</td><td style="background:#eae8e3;"></td><td style="background:#eae8e3;"></td>'; }).join('') + '</tr>';
+  });
+  return h + '</tbody></table></div>';
+}
 function ctShiftSummary(rows) {
   if (!Array.isArray(rows) || !rows.length) return '<span style="color:var(--text3);">—</span>';
   const short = d => (typeof PB_DAY_SHORT !== 'undefined' && PB_DAY_SHORT[d]) || String(d || '').slice(0, 3).replace(/^./, c => c.toUpperCase());
@@ -7632,16 +7670,25 @@ function oppScopeRenderPosts() {
   const box = document.getElementById('opp-posts'); if (!box) return;
   const S = _oppContract, edit = oppContractMayEdit() && !S.missing.scope;
   const act = (S.posts || []).filter(p => p.status !== 'removed'), gone = (S.posts || []).filter(p => p.status === 'removed');
-  const groups = []; act.forEach(p => { const g = p.group_name || 'Posts'; let G = groups.find(x => x.name === g); if (!G) { G = { name: g, rows: [] }; groups.push(G); } G.rows.push(p); });
+  const groups = []; act.forEach(p => { const g = p.group_name || 'General'; let G = groups.find(x => x.name === g); if (!G) { G = { name: g, rows: [] }; groups.push(G); } G.rows.push(p); });
+  // v7.10.119 (Richard: "if there are headings in the quote, these should be replicated"): the headings in the quote's
+  // own order — the issued document's group order (the one most rows came from, else the latest issued), a heading
+  // the document does not know after those, General (the ungrouped posts) last, as the quote tool prints them.
+  const byDoc = {}; act.forEach(p => { if (p.source_doc_id) byDoc[p.source_doc_id] = (byDoc[p.source_doc_id] || 0) + 1; });
+  const srcId = Object.keys(byDoc).sort((a, b) => byDoc[b] - byDoc[a])[0], srcDoc = (srcId && ctDocById(srcId)) || ctLatestIssuedDoc(S.docs), srcPr = srcDoc ? ctDocPricing(srcDoc) : null;
+  const docOrder = ((srcPr && srcPr.groups) || []).filter(g => !g.other).map(g => g.name || 'General');
+  const rank = n => n === 'General' ? 1e6 : (docOrder.indexOf(n) > -1 ? docOrder.indexOf(n) : 1e5);
+  groups.sort((a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name));
+  groups.forEach(G => G.rows.sort((a, b) => (+a.id || 0) - (+b.id || 0)));
   const total = act.reduce((a, p) => a + (+p.monthly || 0), 0), officers = act.reduce((a, p) => a + (+p.officers || 0), 0);
   const num = 'text-align:right;white-space:nowrap;';
   let body;
   if (S.missing.scope) body = `<div style="padding:14px;font-size:13px;color:#9A3412;">The contract's own posts ${CT_SCOPE_MISSING_MSG}.</div>`;
   else if (!act.length && !gone.length) body = `<div style="padding:14px;font-size:13px;color:var(--text3);">No posts on this ${escHtml(oppKindWord())} yet.${ctLatestIssuedDoc(S.docs) ? (edit ? ' Load them from the issued proposal, or record a variation order that adds them.' : ' The delivery owner can load them from the issued proposal.') : ' Nothing was issued from Focus for it; a variation order can add the posts by hand.'}</div>`;
   else {
-    body = `<table style="width:100%;border-collapse:collapse;font-size:12.5px;"><thead><tr>${['Post', 'Grade', 'Officers', 'Shift pattern', 'Per officer', 'Monthly', 'Since', ''].map(_ctTh).join('')}</tr></thead><tbody>` +
-      groups.map(G => `<tr><td colspan="8" style="padding:6px 12px;font-weight:700;background:var(--bg2, #F7F8FA);border-bottom:1px solid #EEF1F4;">${escHtml(G.name)}</td></tr>` + G.rows.map(p => `<tr>${_ctTd('<b>' + escHtml(p.name) + '</b>' + (p.note ? '<br><span style="font-size:11px;color:var(--text3);">' + escHtml(p.note) + '</span>' : ''))}${_ctTd(escHtml(p.grade || '—'))}${_ctTd(escHtml(String(+p.officers || 0)), num)}${_ctTd('<span style="font-size:11.5px;">' + ctShiftSummary(p.shift_rows) + '</span>')}${_ctTd(p.unit != null ? ctMoney(p.unit) : '—', num)}${_ctTd('<b>' + ctMoney(p.monthly) + '</b>', num)}${_ctTd('<span style="font-size:11.5px;">' + ctSince(p) + '</span>')}${_ctTd(edit ? `<button class="btn btn-ghost btn-sm" style="font-size:11px;" onclick="oppScopeCorrect('post', ${+p.id})" title="Correct this row with a reason (no money, no variation)">Correct</button>` : '', 'text-align:right;white-space:nowrap;')}</tr>`).join('')).join('') +
-      `<tr><td colspan="2" style="padding:8px 12px;font-weight:700;">Total</td><td style="padding:8px 12px;font-weight:700;${num}">${officers}</td><td colspan="2"></td><td style="padding:8px 12px;font-weight:700;${num}">${ctMoney(total)}</td><td colspan="2" style="padding:8px 12px;font-size:11px;color:var(--text3);">a month, posts only · the items are on the Support items tab</td></tr></tbody></table>` +
+    body = `<table style="width:100%;border-collapse:collapse;font-size:12.5px;"><thead><tr>${['Post', 'Grade', 'Officers', 'Per officer', 'Monthly', 'Since', ''].map(_ctTh).join('')}</tr></thead><tbody>` +
+      groups.map(G => `<tr><td colspan="7" style="padding:6px 12px;font-weight:700;background:var(--bg2, #F7F8FA);border-bottom:1px solid #EEF1F4;">${escHtml(G.name)}</td></tr>` + G.rows.map(p => `<tr>${_ctTd('<b>' + escHtml(p.name) + '</b>' + (p.note ? '<br><span style="font-size:11px;color:var(--text3);">' + escHtml(p.note) + '</span>' : ''))}${_ctTd(escHtml(p.grade || '—'))}${_ctTd(escHtml(String(+p.officers || 0)), num)}${_ctTd(p.unit != null ? ctMoney(p.unit) : '—', num)}${_ctTd('<b>' + ctMoney(p.monthly) + '</b>', num)}${_ctTd('<span style="font-size:11.5px;">' + ctSince(p) + '</span>')}${_ctTd(edit ? `<button class="btn btn-ghost btn-sm" style="font-size:11px;" onclick="oppScopeCorrect('post', ${+p.id})" title="Correct this row with a reason (no money, no variation)">Correct</button>` : '', 'text-align:right;white-space:nowrap;')}</tr><tr class="ct-shift-row"><td colspan="7" style="padding:0 12px 8px 28px;border-bottom:1px solid #EEF1F4;">${ctShiftGridHtml(ctPostShiftRows(p))}</td></tr>`).join('')).join('') +
+      `<tr><td colspan="2" style="padding:8px 12px;font-weight:700;">Total</td><td style="padding:8px 12px;font-weight:700;${num}">${officers}</td><td></td><td style="padding:8px 12px;font-weight:700;${num}">${ctMoney(total)}</td><td colspan="2" style="padding:8px 12px;font-size:11px;color:var(--text3);">a month, posts only · the items are on the Support items tab</td></tr></tbody></table>` +
       (gone.length ? `<details style="padding:8px 14px;font-size:12px;"><summary style="cursor:pointer;color:var(--text3);">${gone.length} removed post${gone.length === 1 ? '' : 's'}</summary><table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:6px;color:var(--text3);"><tbody>${gone.map(p => `<tr>${_ctTd('<s>' + escHtml(p.name) + '</s>' + (p.group_name ? ' · ' + escHtml(p.group_name) : ''))}${_ctTd(escHtml(p.grade || ''))}${_ctTd(String(+p.officers || 0), num)}${_ctTd(ctMoney(p.monthly), num)}${_ctTd('from ' + ctSince(p))}${_ctTd('until ' + ctUntil(p))}</tr>`).join('')}</tbody></table></details>` : '');
   }
   box.innerHTML = ctScopeCardShell('Posts on this ' + escHtml(oppKindWord()), ctScopeToolbar(edit, !act.length && !gone.length), body) +
