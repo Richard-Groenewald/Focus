@@ -5,7 +5,11 @@
 -- invoices/proposals will be in sub folders. move automatically when new ones are created".
 --
 --   attachment_folders.archive_older  a MAIN standard folder that shows only its newest items;
---   attachment_folders.keep_newest    how many stay at the top (default 1);
+--   attachment_folders.keep_mode      'count' = the newest keep_newest stay at the top;
+--                                     'month' = everything from the latest month stays (Invoices —
+--                                     Richard 2026-12-29: "everything from the latest month"; the
+--                                     month is the upload date);
+--   attachment_folders.keep_newest    how many stay at the top when keep_mode = 'count' (default 1);
 --   attachment_folders.is_archive     the per-deal "Older" sub-folder Focus makes under such a
 --                                     folder on first need (deal_id + parent_id set, name 'Older').
 --   allows_custom becomes true on every main standard folder, so "+ Folder" is offered on each
@@ -18,10 +22,14 @@ BEGIN;
 ALTER TABLE attachment_folders
   ADD COLUMN IF NOT EXISTS archive_older BOOLEAN NOT NULL DEFAULT false,
   ADD COLUMN IF NOT EXISTS keep_newest   INTEGER NOT NULL DEFAULT 1,
+  ADD COLUMN IF NOT EXISTS keep_mode     TEXT NOT NULL DEFAULT 'count',
   ADD COLUMN IF NOT EXISTS is_archive    BOOLEAN NOT NULL DEFAULT false;
 
 DO $$
 BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'attachment_folders_keep_mode_chk') THEN
+    ALTER TABLE attachment_folders ADD CONSTRAINT attachment_folders_keep_mode_chk CHECK (keep_mode IN ('count', 'month'));
+  END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'attachment_folders_keep_newest_chk') THEN
     ALTER TABLE attachment_folders ADD CONSTRAINT attachment_folders_keep_newest_chk CHECK (keep_newest >= 1);
   END IF;
@@ -33,6 +41,11 @@ UPDATE attachment_folders
  WHERE deal_id IS NULL AND parent_id IS NULL AND auto_source IN ('Proposals', 'Invoices')
    AND NOT EXISTS (SELECT 1 FROM attachment_folders x WHERE x.archive_older);
 
+-- Invoices: everything from the latest month stays at the top (set once, while no folder has been set to month).
+UPDATE attachment_folders SET keep_mode = 'month'
+ WHERE deal_id IS NULL AND parent_id IS NULL AND auto_source = 'Invoices'
+   AND NOT EXISTS (SELECT 1 FROM attachment_folders x WHERE x.keep_mode = 'month');
+
 -- Every main standard folder may take a deal's own sub-folders.
 UPDATE attachment_folders SET allows_custom = true
  WHERE deal_id IS NULL AND parent_id IS NULL AND active AND NOT allows_custom;
@@ -42,5 +55,5 @@ COMMIT;
 NOTIFY pgrst, 'reload schema';
 
 -- Verify
-SELECT id, name, allows_custom, archive_older, keep_newest, auto_source
+SELECT id, name, allows_custom, archive_older, keep_mode, keep_newest, auto_source
   FROM attachment_folders WHERE deal_id IS NULL AND parent_id IS NULL ORDER BY sort_order, id;

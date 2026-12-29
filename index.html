@@ -4238,7 +4238,7 @@ const PAGES = {
       { key: 'applies_to_contract',    label: 'Contract',    render: v => v ? '✓' : '' },
       { key: 'applies_to_project',     label: 'Project',     render: v => v ? '✓' : '' },
       { key: 'allows_custom',          label: 'Users add folders', render: v => v ? '✓' : '' },
-      { key: 'archive_older',          label: 'Newest at the top', render: (v, r) => v ? '✓ keep ' + Math.max(1, +(r && r.keep_newest) || 1) : '' },   // v7.10.118
+      { key: 'archive_older',          label: 'Newest at the top', render: (v, r) => v ? (r && r.keep_mode === 'month' ? '✓ latest month' : '✓ newest ' + Math.max(1, +(r && r.keep_newest) || 1)) : '' },   // v7.10.118
       { key: 'auto_source',            label: 'Auto-filled by', render: v => v ? escHtml(v) : '' },
       { key: 'sort_order',             label: 'Order' },
       { key: 'active',                 label: 'Active', render: v => v ? '<span class="badge badge-green">Active</span>' : '<span class="badge badge-gray">Inactive</span>' },
@@ -4253,7 +4253,8 @@ const PAGES = {
       { key: 'allows_custom',          label: 'Users may add their own folders under this one (main folders only)', type: 'checkbox', default: true },
       // v7.10.118: only the newest stay at the top; earlier files move to the deal's Older sub-folder by themselves
       { key: 'archive_older',          label: 'Show only the newest at the top — earlier files move to an Older sub-folder automatically (main folders only)', type: 'checkbox', sinceSql: 'sql/add_folder_archive.sql' },
-      { key: 'keep_newest',            label: 'How many stay at the top', type: 'number', default: 1, sinceSql: 'sql/add_folder_archive.sql' },
+      { key: 'keep_mode',              label: 'What stays at the top', type: 'select', options: ['count', 'month'], optionLabel: o => o === 'month' ? 'Everything from the latest month' : 'The newest few (the number below)', default: 'count', sinceSql: 'sql/add_folder_archive.sql' },
+      { key: 'keep_newest',            label: 'How many stay at the top (when "the newest few")', type: 'number', default: 1, sinceSql: 'sql/add_folder_archive.sql' },
       { key: 'auto_source',            label: 'Auto-filled by', type: 'select', options: ['', 'Proposals', 'Invoices'] },
       { key: 'sort_order',             label: 'Order', type: 'number' },
       { key: 'active',                 label: 'Active', type: 'checkbox', default: true },
@@ -12352,11 +12353,22 @@ function _oppArchivePlan(main) {
   const archive = on ? _oppFolders.find(k => k.is_archive && +k.parent_id === +main.id && k.deal_id != null && (!oppData || +k.deal_id === +oppData.id)) || null : null;
   if (!on) return { on: false, keep: 0, archive: null, topFiles: [], olderFiles: [], topDocs: [], olderDocs: [] };
   const keep = Math.max(1, +main.keep_newest || 1);
+  const byMonth = main.keep_mode === 'month';   // Richard 2026-12-29 17:14 SAST: invoices — "everything from the latest month"
   const t = x => x ? (Date.parse(x) || 0) : Date.now();   // a row not yet stamped by the database counts as now
+  const ym = x => { const d = new Date(t(x)); return d.getFullYear() * 100 + d.getMonth(); };
+  const split = (rows, dateOf) => {
+    if (!rows.length) return [[], []];
+    if (!byMonth) return [rows.slice(0, keep), rows.slice(keep)];
+    const m = ym(dateOf(rows[0]));   // the month of the newest item, in the browser's time zone
+    const top = rows.filter(r => ym(dateOf(r)) === m);
+    return [top, rows.filter(r => !top.includes(r))];
+  };
   const files = oppFiles.filter(x => +x.folder_id === +main.id || (archive && +x.folder_id === +archive.id))
     .sort((a, b) => t(b.uploaded_at) - t(a.uploaded_at) || (+b.id - +a.id));
   const docs = main.auto_source === 'Proposals' ? _oppProposalDocs.slice().sort((a, b) => t(b.issued_at) - t(a.issued_at) || (+b.id - +a.id)) : [];
-  return { on: true, keep, archive, topFiles: files.slice(0, keep), olderFiles: files.slice(keep), topDocs: docs.slice(0, keep), olderDocs: docs.slice(keep) };
+  const [topFiles, olderFiles] = split(files, x => x.uploaded_at);
+  const [topDocs, olderDocs] = split(docs, d => d.issued_at);
+  return { on: true, keep, byMonth, archive, topFiles, olderFiles, topDocs, olderDocs };
 }
 // Move the older attached files of every archiving folder into this deal's Older sub-folder (made
 // on first need), and a file that is newest again back to the top. Once per load, uploaders only;
@@ -12439,7 +12451,7 @@ function oppFilesRender() {
           <button type="button" class="btn btn-ghost btn-sm" onclick="pgOpenIssued(${+d.id})" title="${d.docx_path ? 'The frozen outline of this release' : 'The frozen document'}">${d.docx_path ? 'Summary' : 'View'}</button>
         </div>`; }).join('');
     }
-    if (f.auto_source === 'Invoices' && !oppFiles.some(x => +x.folder_id === +f.id)) return `<div style="padding:6px 10px 6px ${indent}px;font-size:12px;color:var(--text3);border-bottom:1px solid var(--border);">Invoices will be filed here automatically once Focus raises them — until then, attach them here directly.${f.archive_older ? ' Only the newest ' + (Math.max(1, +f.keep_newest || 1) > 1 ? Math.max(1, +f.keep_newest || 1) + ' stay' : 'one stays') + ' here; earlier ones move to Older.' : ''}</div>`;
+    if (f.auto_source === 'Invoices' && !oppFiles.some(x => +x.folder_id === +f.id)) return `<div style="padding:6px 10px 6px ${indent}px;font-size:12px;color:var(--text3);border-bottom:1px solid var(--border);">Invoices will be filed here automatically once Focus raises them — until then, attach them here directly.${f.archive_older ? (f.keep_mode === 'month' ? ' Only the latest month\'s stay' : ' Only the newest ' + (Math.max(1, +f.keep_newest || 1) > 1 ? Math.max(1, +f.keep_newest || 1) + ' stay' : 'one stays')) + ' here; earlier ones move to Older.' : ''}</div>`;
     return '';
   };
   const countIn = f => oppFiles.filter(x => +x.folder_id === +f.id).length + (f.auto_source === 'Proposals' ? _oppProposalDocs.length : 0);
@@ -12509,8 +12521,9 @@ function oppFilesRender() {
     html += `<div style="padding:7px 10px;background:#E9EEF4;font-weight:700;color:#003057;text-transform:uppercase;font-size:12px;letter-spacing:.04em;border-bottom:1px solid var(--border);">📁 Unfiled <span style="font-size:11px;color:var(--text3);text-transform:none;">${unfiled.length}</span></div>`
       + unfiled.map(x => fileRow(x, 34)).join('');
   }
-  const archiving = _oppFolders.filter(f => f.deal_id == null && f.parent_id == null && f.archive_older && f.active !== false).map(f => f.name);
-  const intro = canUp ? `<div style="font-size:12px;color:var(--text3);margin-bottom:8px;">Drop files on a folder, or use <strong>Upload here</strong>. Up to 50 MB a file; anything over 10 MB asks you to confirm first.${archiving.length ? ' ' + archiving.join(' and ') + ' show the newest only — earlier ones move to an <strong>Older</strong> sub-folder by themselves.' : ''}</div>` : '';
+  const archiving = _oppFolders.filter(f => f.deal_id == null && f.parent_id == null && f.archive_older && f.active !== false)
+    .map(f => f.name + (f.keep_mode === 'month' ? ' shows the latest month only' : ' shows the newest ' + (Math.max(1, +f.keep_newest || 1) > 1 ? Math.max(1, +f.keep_newest || 1) + ' only' : 'only')));
+  const intro = canUp ? `<div style="font-size:12px;color:var(--text3);margin-bottom:8px;">Drop files on a folder, or use <strong>Upload here</strong>. Up to 50 MB a file; anything over 10 MB asks you to confirm first.${archiving.length ? ' ' + archiving.join(', ') + ' — earlier ones move to an <strong>Older</strong> sub-folder by themselves.' : ''}</div>` : '';
   box.innerHTML = intro + '<div id="opp-files-queue"></div>'
     + (html ? `<div style="border:1px solid var(--border);border-radius:8px;overflow:hidden;">${html}</div>` : msg('No folders are set up — Admin → File Folders.'));
   _oppFilesQueueRender();
