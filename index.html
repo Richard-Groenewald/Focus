@@ -1051,7 +1051,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
     <button class="btn btn-primary" id="login-setpw-btn" style="display:none;width:100%;justify-content:center;padding:11px;" onclick="submitNewPassword()">Set Password</button>
     <div style="margin-top:8px;">
               <div class="env-label" style="font-size:13px;font-weight:800;letter-spacing:0.08em;color:var(--navy);"></div>
-              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.123 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
+              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.125 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
             </div>
     <!-- PWA install: hidden automatically when already running as the installed app -->
     <div id="pwa-install-wrap" style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px;">
@@ -1091,7 +1091,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
       </div>
       <div style="margin-top:8px;display:flex;flex-direction:column;gap:3px;align-items:flex-start;">
         <div class="env-label" style="font-size:10px;font-weight:800;letter-spacing:0.08em;color:rgba(255,255,255,0.7);"></div>
-        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.123 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
+        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.125 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
       </div>
     </div>
   </aside>
@@ -7107,6 +7107,8 @@ async function oppIntegrityPrompt() {
 // swaps the tab names, the revenue grid's title, the General tab's date labels, hides the Revenue
 // Stream Generator (the stream is frozen) and notes that the Proposal tab is history. The sales words
 // stay on the Opportunities register and the pipeline, where the record is still being sold.
+// The tab a secured deal falls back to: Contract when General is retired (outside Deal Administration), else General.
+function oppHomeTab() { const gen = document.getElementById('opp-tab-btn-general'); return gen && gen.style.display === 'none' ? ['contract', document.getElementById('opp-tab-btn-contract')] : ['general', gen]; }
 function oppKindWord() {
   const secured = !!(oppData && oppData.id) && isRevLocked(oppData, { locked: oppRevLocked });
   return secured ? (dealRevenueType(oppData) === 'project' ? 'project' : 'contract') : 'deal';
@@ -7114,7 +7116,11 @@ function oppKindWord() {
 function oppApplyWording(secured) {
   const kind = secured ? oppKindWord() : 'deal';
   const set = (id, t) => { const el = document.getElementById(id); if (el) el.textContent = t; };
-  set('opp-tab-btn-contacts', secured ? 'Client Contacts' : 'Opportunity Contact List');
+  set('opp-tab-btn-contacts', secured ? 'Contact List' : 'Opportunity Contact List');   // v7.10.125 (was Client Contacts)
+  // v7.10.125: General is retired on a secured contract / project — the Contract tab carries its facts (deal name and
+  // order date joined it); stage, probability, owner and the rest are edited in Deal Administration, where General stays.
+  const gen = document.getElementById('opp-tab-btn-general'); if (gen) gen.style.display = secured && !dealAdminMode ? 'none' : '';
+  const genC = document.getElementById('opp-tab-general'); if (genC && secured && !dealAdminMode && genC.classList.contains('active')) switchOppTab('contract', document.getElementById('opp-tab-btn-contract'));
   set('opp-tab-btn-commercial', secured ? 'Proposals and Quotes' : 'Proposal Builder');
   set('opp-tab-btn-collab', secured ? 'Delivery Team' : 'Collaborators');
   set('rev-grid-title', secured ? (kind === 'project' ? 'Project Revenue' : 'Contract Revenue') : 'Revenue Stream');
@@ -7314,15 +7320,17 @@ function oppContractRender() {
     ['Legal name', escHtml(org.legal_name || '') || amber('not set')],
     ['Group', (() => { const t = _orgFamilyTagText(d.org_id); const p = _ultimateParentOrg(org, allData['organisations'] || []); return p && +p.id !== +org.id ? escHtml(p.name) + ' ' + tag('↳ parent', '#EEF2F6', 'var(--text2)') : (t ? escHtml(org.name) + ' ' + tag(t.replace(/^·\s*/, ''), '#EEF2F6', 'var(--text2)') : '<span style="color:var(--text3);font-weight:400;">not part of a family</span>'); })()],
     ['Pastel account', escHtml(d.pastel_account_no || '') || (org.account_no ? escHtml(org.account_no) + ' <span style="font-weight:400;color:var(--text3);">(client)</span>' : amber('none'))],
-    ['Client contacts', (oppContacts || []).length + ' on this ' + oppKindWord(), 'Client Contacts tab'],
+    ['Contacts', (oppContacts || []).length + ' on this ' + oppKindWord(), 'Contact List tab'],
   ]));
   const term = card('Term', edit ? `<button class="btn btn-ghost btn-sm" style="padding:0 6px;font-size:12px;" onclick="oppContractTermsEdit()" title="Finish date and notice period">✎ edit</button>` : 'delivery owner · Contract terms', kv([
+    ['Order date', d.order_date ? escHtml(ctDate(d.order_date)) : amber('not set')],   // v7.10.125: from the retired General tab
     ['Start', d.start_date ? escHtml(ctDate(d.start_date)) : amber('not set')],
     ['Finish', d.contract_end_date ? escHtml(ctDate(d.contract_end_date)) : amber('not set'), d.contract_end_date ? (months != null ? months + ' months' : '') + (remaining != null ? ' · ' + (remaining ? remaining + ' remaining' : 'ended') : '') : ''],
     ...(isChild || chain.length > 1 ? [['Original start', origStart ? escHtml(ctDate(origStart)) : amber('not known'), chain.length > 1 ? 'the first contract in this chain of ' + chain.length : 'this is an ' + escHtml(d.opportunity_type) + ' with no linked original']] : []),
     ['Notice period', S.missing.notice ? `<span style="font-weight:400;color:var(--text3);">${CT_MISSING_MSG}</span>` : (d.notice_period_days != null ? d.notice_period_days + ' days' : amber('not set'))],
   ]).replace(/<\/div>$/, bar + '</div>'));
   const typeCard = card('Type and ownership', '', kv([
+    [(revType === 'project' ? 'Project' : 'Contract') + ' name', escHtml(d.name || '') || amber('not set'), 'edited in Deal Administration'],   // v7.10.125: from the retired General tab
     ['Contract type', (revType === 'project' ? tag('Project', '#DCFCE7', '#166534') : tag('Contract', '#DCFCE7', '#166534')) + ' ' + (revType ? tag(revType === 'project' ? 'Project revenue' : 'Annuity', 'var(--khaki, #C3B091)', 'var(--navy)') : amber('revenue type not set')), 'from the service type\'s revenue stream'],
     ['Service family', escHtml(major ? major.name : '') || amber('not set')],
     ['Service type', escHtml(sub ? sub.name : '') || amber('not set')],
@@ -7547,21 +7555,23 @@ function ctItemKind(k) { return ['uniform', 'workforce', 'contract', 'service', 
 function ctDocLabel(doc) { return doc ? (doc.proposal_ref || ('proposal ' + doc.id)) + (doc.release_no ? ' release ' + String(doc.release_no).padStart(3, '0') : '') : ''; }
 // The issued proposal's frozen pricing as contract rows: post groups → posts, the other groups → items.
 function ctScopeRowsFromDoc(doc, from) {
-  const pr = ctDocPricing(doc) || {}, posts = [], items = [];
+  const pr = ctDocPricing(doc) || {}, posts = [], items = [], skipped = [];
   (pr.groups || []).forEach(g => {
     (g.posts || []).forEach(p => {
+      if (!g.other && !ctDocShiftRows(p)) { skipped.push(p.name || 'Post'); return; }   // a post and its shift schedule are one thing: no schedule, no contract post
       if (!g.other) posts.push({ group_name: g.name || null, name: p.name || 'Post', grade: p.grade || null, officers: +p.officers || 0, qty: p.qty != null ? +p.qty : null, unit: p.unit != null ? +p.unit : null, monthly: +p.monthly || 0, shift_rows: ctDocShiftRows(p), source_post_id: p.post_id || p.postId || null, source_doc_id: doc.id, status: 'active', effective_from: from || null, note: null });
       else items.push({ kind: ctItemKind(g.kind), source_key: p.key || null, name: p.name || 'Item', quantity: +p.qty || 0, unit: p.unit != null ? +p.unit : null, monthly: p.absorbed ? 0 : (+p.monthly || 0), once_off: +(p.once_off != null ? p.once_off : p.onceOff) || 0, source_doc_id: doc.id, status: 'active', effective_from: from || null, note: p.absorbed ? 'absorbed into the post rates' + (p.amount ? ' (' + ctMoney(p.amount) + ' a month)' : '') : null });
     });
   });
-  return { posts, items };
+  return { posts, items, skipped };
 }
+function ctSkippedText(skipped) { return skipped && skipped.length ? ' ' + skipped.length + ' post' + (skipped.length === 1 ? '' : 's') + ' left out for having no shift schedule on the proposal: ' + skipped.join(', ') + '.' : ''; }
 async function ctScopeSeed(dealId, doc, from, by) {
-  const { posts, items } = ctScopeRowsFromDoc(doc, from);
+  const { posts, items, skipped } = ctScopeRowsFromDoc(doc, from);
   const stamp = r => Object.assign(r, { deal_id: dealId, created_by: by || null });
   if (posts.length) await api('contract_posts', 'POST', posts.map(stamp), '', { prefer: 'return=minimal' });
   if (items.length) await api('contract_items', 'POST', items.map(stamp), '', { prefer: 'return=minimal' });
-  return { posts: posts.length, items: items.length };
+  return { posts: posts.length, items: items.length, skipped };
 }
 // Securing: the contract takes its posts and items from the latest issued proposal, once. Silent when the tables
 // are not there yet or nothing was issued (the tab then offers "Load from the issued proposal").
@@ -7576,7 +7586,7 @@ async function ctScopeSeedAtSecuring(deal) {
     const doc = ctLatestIssuedDoc(docs);
     if (!doc) return;
     const n = await ctScopeSeed(deal.id, doc, deal.start_date || String(doc.issued_at || '').slice(0, 10) || null, currentUser && currentUser.personId);
-    if (n.posts || n.items) showStatus('Contract posts and items taken from ' + ctDocLabel(doc) + ': ' + n.posts + ' post' + (n.posts === 1 ? '' : 's') + ', ' + n.items + ' item' + (n.items === 1 ? '' : 's') + '.');
+    if (n.posts || n.items) showStatus('Contract posts and items taken from ' + ctDocLabel(doc) + ': ' + n.posts + ' post' + (n.posts === 1 ? '' : 's') + ', ' + n.items + ' item' + (n.items === 1 ? '' : 's') + '.' + ctSkippedText(n.skipped), n.skipped.length ? 'error' : undefined);
   } catch (e) { if (!ctIsMissingErr(e)) showStatus('Contract posts not loaded: ' + e.message, 'error'); }
 }
 async function oppScopeReload() {
@@ -7598,7 +7608,7 @@ function oppScopeTabs() {
   const ctBtn = document.getElementById('opp-tab-btn-contract');
   const on = !!ctBtn && ctBtn.style.display !== 'none' && ctScopeOn();
   ['posts', 'items'].forEach(t => { const b = document.getElementById('opp-tab-btn-' + t); if (b) b.style.display = on ? '' : 'none'; });
-  if (!on) { ['posts', 'items'].forEach(t => { const el = document.getElementById('opp-' + t); if (el) el.innerHTML = ''; const c = document.getElementById('opp-tab-' + t); if (c && c.classList.contains('active')) switchOppTab('general', document.getElementById('opp-tab-btn-general')); }); return; }
+  if (!on) { ['posts', 'items'].forEach(t => { const el = document.getElementById('opp-' + t); if (el) el.innerHTML = ''; const c = document.getElementById('opp-tab-' + t); if (c && c.classList.contains('active')) switchOppTab(...oppHomeTab()); }); return; }
   oppScopeRenderPosts(); oppScopeRenderItems();
 }
 function ctVarLabel(id) { const v = (_oppContract.vars || []).find(x => +x.id === +id); return v ? (v.reference || (v.correction ? 'correction' : (CT_VAR_KINDS.find(k => k[0] === v.kind) || ['', 'change'])[1].toLowerCase())) : ''; }
@@ -7701,6 +7711,93 @@ function ctShiftScheduleHtml(groups) {   // groups: [{ name, rows: contract post
   const cap = t => '<div class="pb-ss-cap" style="font-weight:700;color:#003057;margin:8px 0 4px;">' + t + '</div>';
   return pbShiftScheduleStyle(split) + (split ? cap('Weekdays schedule') + table(chunks[0]) + cap('Weekend and public holiday schedule') + table(chunks[1]) : table(chunks[0]));
 }
+// ── A post and its shift schedule are one thing (Richard 2026-12-29: "one does not exist without the other";
+// "this should have been inferred from the proposal generator"). The contract's hand-entered posts follow the
+// generator's model: the shift grid (shifts a day × Weekdays / Saturdays / Sundays / PH, No. · Start · End), the
+// officers DERIVED from the grid (hours ÷ 243.5 an officer a month, Sundays ÷ 52, rounded up) with an override only
+// with a reason, and shift rows built exactly as pbPostShiftRows builds them for the proposal.
+const _ctGrid = {};   // editor id → { g, fn }
+function ctGridDefault(N) {
+  N = Math.min(Math.max(+N || 2, 1), 3); const cells = {};
+  for (let s = 1; s <= N; s++) { const d = PB_SHIFT_DEFAULTS[N][s - 1]; PB_DAY_TYPES.forEach(dt => { cells[pbKey(s, dt)] = { num: 0, start: d[0], end: d[1] }; }); }
+  return { N, split: false, cells };
+}
+function ctGridCell(g, s, dt) { return g.cells[pbKey(s, dt)] || (g.cells[pbKey(s, dt)] = { num: 0, start: '06:00', end: '18:00' }); }
+// The grid from a post's shift rows (the shape the proposal prints), per day of the week.
+function ctGridFromRows(rows, N) {
+  const m = ctShiftCellMap(rows), g = ctGridDefault(Math.max(+N || 0, m.idx.length ? Math.max(...m.idx) : 0) || 2);
+  Object.keys(m.cell).forEach(k => { g.cells[k] = Object.assign({}, m.cell[k]); });
+  for (let s = 1; s <= g.N && !g.split; s++) { const ref = JSON.stringify(ctGridCell(g, s, 'monday')); if (PB_WEEKDAYS.some(d => JSON.stringify(ctGridCell(g, s, d)) !== ref)) g.split = true; }
+  return g;
+}
+function ctGridCols(split) { return (split ? PB_WEEKDAYS.map(d => [d, PB_DAY_LABELS[d]]) : [['weekdays', 'Weekdays']]).concat([['saturday', 'Saturdays'], ['sunday', 'Sundays'], ['public_holiday', 'PH']]); }
+const ctGridTimeOk = t => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(t || ''));
+function ctGridLive(g) { return Object.entries(g.cells).filter(([k, v]) => +k.split('|')[0] <= g.N && +v.num > 0); }
+function ctGridStaffed(g) { return ctGridLive(g).some(([k, v]) => k.split('|')[1] !== 'public_holiday' && ctGridTimeOk(v.start) && ctGridTimeOk(v.end)); }
+function ctGridProblem(g) { return ctGridLive(g).some(([, v]) => !ctGridTimeOk(v.start) || !ctGridTimeOk(v.end)) ? 'a staffed shift has a time that is not HH:MM' : ''; }
+function ctGridOfficers(g) {
+  let weekly = 0, sun = 0;
+  ctGridLive(g).forEach(([k, v]) => { const dt = k.split('|')[1]; if (dt === 'public_holiday' || !ctGridTimeOk(v.start) || !ctGridTimeOk(v.end)) return; const h = (+v.num) * pbHoursBetween(v.start, v.end); weekly += h; if (dt === 'sunday') sun += h; });
+  return Math.ceil(Math.max(weekly * PB_WEEKDAY_MULT / PB_HOURS_PER_OFFICER_PER_MONTH, sun * PB_WEEKDAY_MULT / PB_SUNDAY_HRS_PER_OFFICER_PER_MONTH));
+}
+// Shift rows from the grid, as pbPostShiftRows builds them for a quote post, then priced over the monthly amount.
+function ctRowsFromGrid(g, monthly) {
+  const rows = [];
+  for (let s = 1; s <= g.N; s++) {
+    const by = {}, pc = g.cells[pbKey(s, 'public_holiday')] || {}, phN = +pc.num || 0;
+    PB_SHIFT_DAYS.forEach(d => {
+      const v = g.cells[pbKey(s, d)] || {}, n = +v.num || 0; if (!n || !ctGridTimeOk(v.start) || !ctGridTimeOk(v.end)) return;
+      const sig = n + '|' + v.start + '|' + v.end;
+      if (!by[sig]) {
+        let minutes = pbParseHHMMToMin(v.end) - pbParseHHMMToMin(v.start); if (minutes <= 0) minutes += 1440;
+        const same = phN === n && pc.start === v.start && pc.end === v.end;
+        by[sig] = { s, label: pbShiftLabel(s, g.N), start: v.start, end: v.end, minutes, hours: minutes / 60, officers: n, days: [], ph: same, phText: phN > 0 && !same ? 'public holidays: ' + phN + ' officer' + (phN === 1 ? '' : 's') + ' ' + (pc.start || '') + '–' + (pc.end || '') : '' };
+        rows.push(by[sig]);
+      }
+      by[sig].days.push(d);
+    });
+  }
+  rows.forEach(r => { r.perWeek = r.officers * r.days.length; r.perMonth = r.perWeek * PB_WEEKDAY_MULT; });
+  return ctRowsPriced(rows, monthly);
+}
+// The rows re-priced over a monthly amount (a change of rate changes every row's rate), on copies.
+function ctRowsPriced(rows, monthly) { rows = (Array.isArray(rows) ? rows : []).map(r => Object.assign({}, r)); if (rows.length && +monthly > 0 && rows.every(r => r.perWeek && r.minutes)) pbShiftAllocate(+monthly, rows); return rows; }
+function ctRowsSig(rows) { return JSON.stringify((Array.isArray(rows) ? rows : []).map(r => [r.s, r.start, r.end, +r.officers || 0, (r.days || []).slice().sort(), !!r.ph, r.phText || ''])); }
+function ctGridText(g) { return ctRowsFromGrid(g, 0).map(r => r.label + ' ' + r.start + '–' + r.end + ' ' + pbDaysLabel(r.days) + ' ×' + r.officers + (r.ph ? ' + PH' : '')).join('; '); }
+// The shifts a day the contract already runs (its posts' rows), else the generator's default of two.
+function ctScopeShiftsN() { let n = 0; ctActivePosts().forEach(p => { const m = ctShiftCellMap(ctPostShiftRows(p)); if (m.idx.length) n = Math.max(n, ...m.idx); }); return n || 2; }
+// The editor: the quote tool's own shift grid (renderShiftTable), bound to a grid object.
+function ctGridEditorHtml(pfx, g, fn) {
+  _ctGrid[pfx] = { g, fn };
+  const cols = ctGridCols(g.split), nums = n => [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(x => '<option value="' + x + '"' + (x === n ? ' selected' : '') + '>' + x + '</option>').join('');
+  const inp = (s, dt, k, v) => `<input class="form-control ct-g" data-s="${s}" data-dt="${dt}" data-k="${k}" style="font-size:11px;padding:1px 2px;height:auto;width:48px;text-align:center;" maxlength="5" value="${escAttr(v || '')}" oninput="ctGridChanged('${pfx}')">`;
+  let h = `<div id="${pfx}" class="ct-grid" style="flex-basis:100%;margin-top:4px;">
+    <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;font-size:11px;color:var(--text3);margin-bottom:2px;"><b style="color:var(--navy);">Shift schedule</b>
+      <label>Shifts a day <select class="form-control" style="font-size:11px;padding:1px 4px;height:auto;display:inline-block;width:auto;" onchange="ctGridSetN('${pfx}', this.value)">${[1, 2, 3].map(n => `<option value="${n}"${n === g.N ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
+      <a href="#" onclick="ctGridSplit('${pfx}'); return false;">${g.split ? 'One Weekdays column' : 'Per weekday'}</a><span id="${pfx}-need"></span></div>
+    <table class="pb-shift-table"><thead><tr class="day-group"><th rowspan="2">Shift</th>${cols.map(c => `<th colspan="3">${escHtml(c[1])}</th>`).join('')}</tr><tr class="col-headers">${cols.map(() => '<th>No.</th><th>Start</th><th>End</th>').join('')}</tr></thead><tbody>`;
+  for (let s = 1; s <= g.N; s++) {
+    h += `<tr><td class="shift-label">${pbShiftLabel(s, g.N)}</td>`;
+    cols.forEach(([dt]) => { const v = ctGridCell(g, s, dt === 'weekdays' ? 'monday' : dt); h += `<td><select class="ct-g" data-s="${s}" data-dt="${dt}" data-k="num" style="font-size:11px;" onchange="ctGridChanged('${pfx}')">${nums(+v.num || 0)}</select></td><td>${inp(s, dt, 'start', v.start)}</td><td>${inp(s, dt, 'end', v.end)}</td>`; });
+    h += '</tr>';
+  }
+  return h + '</tbody></table></div>';
+}
+function ctGridRead(pfx) {   // the editor's cells → its grid; the "needs N officers" line
+  const e = _ctGrid[pfx]; if (!e) return null; const g = e.g, box = document.getElementById(pfx); if (!box) return g;
+  box.querySelectorAll('.ct-g').forEach(el => { const s = +el.dataset.s, dt = el.dataset.dt, k = el.dataset.k, v = k === 'num' ? +el.value : String(el.value || '').trim(); (dt === 'weekdays' ? PB_WEEKDAYS : [dt]).forEach(d => { ctGridCell(g, s, d)[k] = v; }); });
+  const need = document.getElementById(pfx + '-need'), n = ctGridOfficers(g), bad = ctGridProblem(g);
+  if (need) need.innerHTML = bad ? '<span style="color:#991B1B;">· ' + escHtml(bad) + '</span>' : ctGridStaffed(g) ? '· the grid needs <b>' + n + ' officer' + (n === 1 ? '' : 's') + '</b> (the proposal generator\'s rule)' : '<span style="color:#991B1B;">· no shift staffed yet</span>';
+  return g;
+}
+function ctGridChanged(pfx) { const e = _ctGrid[pfx]; if (!e) return; ctGridRead(pfx); if (e.fn) e.fn(e.g); }
+function ctGridRedraw(pfx) { const e = _ctGrid[pfx], box = document.getElementById(pfx); if (!e || !box) return; box.outerHTML = ctGridEditorHtml(pfx, e.g, e.fn); ctGridChanged(pfx); }
+function ctGridSetN(pfx, n) {
+  const e = _ctGrid[pfx]; if (!e) return; ctGridRead(pfx); const g = e.g, old = g.N; g.N = Math.min(Math.max(+n || 1, 1), 3);
+  for (let s = old + 1; s <= g.N; s++) { const d = PB_SHIFT_DEFAULTS[g.N][s - 1]; PB_DAY_TYPES.forEach(dt => { if (!g.cells[pbKey(s, dt)]) g.cells[pbKey(s, dt)] = { num: 0, start: d[0], end: d[1] }; }); }
+  ctGridRedraw(pfx);
+}
+function ctGridSplit(pfx) { const e = _ctGrid[pfx]; if (!e) return; ctGridRead(pfx); e.g.split = !e.g.split; if (!e.g.split) for (let s = 1; s <= e.g.N; s++) { const m = ctGridCell(e.g, s, 'monday'); PB_WEEKDAYS.forEach(d => { e.g.cells[pbKey(s, d)] = Object.assign({}, m); }); } ctGridRedraw(pfx); }
 function ctShiftSummary(rows) {
   if (!Array.isArray(rows) || !rows.length) return '<span style="color:var(--text3);">—</span>';
   const short = d => (typeof PB_DAY_SHORT !== 'undefined' && PB_DAY_SHORT[d]) || String(d || '').slice(0, 3).replace(/^./, c => c.toUpperCase());
@@ -7771,10 +7868,10 @@ function oppScopeRenderItems() {
 async function oppScopeLoad() {
   const S = _oppContract; if (!oppContractMayEdit() || S.missing.scope) return;
   const doc = ctLatestIssuedDoc(S.docs); if (!doc) { showStatus('No issued proposal on this ' + oppKindWord(), 'error'); return; }
-  const { posts, items } = ctScopeRowsFromDoc(doc, oppData.start_date || null);
-  if (!posts.length && !items.length) { showStatus(ctDocLabel(doc) + ' carries no priced lines', 'error'); return; }
+  const { posts, items, skipped } = ctScopeRowsFromDoc(doc, oppData.start_date || null);
+  if (!posts.length && !items.length) { showStatus(ctDocLabel(doc) + ' carries no priced lines' + (skipped.length ? ' with a shift schedule' : ''), 'error'); return; }
   const monthly = posts.reduce((a, p) => a + p.monthly, 0) + items.reduce((a, p) => a + p.monthly, 0);
-  const ok = await confirmDialog({ title: 'Load the posts and items from ' + ctDocLabel(doc) + '?', message: posts.length + ' post' + (posts.length === 1 ? '' : 's') + ' and ' + items.length + ' item' + (items.length === 1 ? '' : 's') + ' (' + ctMoney(monthly) + ' a month) become this ' + oppKindWord() + '\'s own rows, effective ' + (oppData.start_date ? ppDate(oppData.start_date) : 'from the start') + '. From then on they change by variation order, not from the quote.', confirmLabel: 'Load' });
+  const ok = await confirmDialog({ title: 'Load the posts and items from ' + ctDocLabel(doc) + '?', message: posts.length + ' post' + (posts.length === 1 ? '' : 's') + ' and ' + items.length + ' item' + (items.length === 1 ? '' : 's') + ' (' + ctMoney(monthly) + ' a month) become this ' + oppKindWord() + '\'s own rows, effective ' + (oppData.start_date ? ppDate(oppData.start_date) : 'from the start') + '. From then on they change by variation order, not from the quote.' + ctSkippedText(skipped), confirmLabel: 'Load' });
   if (!ok) return;
   try { await ctScopeSeed(oppData.id, doc, oppData.start_date || null, currentUser.personId); showStatus('Loaded from ' + ctDocLabel(doc)); await oppScopeReload(); }
   catch (e) { showStatus('Not loaded: ' + (ctIsMissingErr(e) ? 'the contract tables ' + CT_SCOPE_MISSING_MSG : e.message), 'error'); }
@@ -7785,7 +7882,7 @@ function oppScopeCorrect(kind, id) {
   const S = _oppContract, r = (kind === 'post' ? S.posts : S.items).find(x => +x.id === +id); if (!r) return;
   const f = (label, id, val, type, extra) => `<div class="form-group"><label class="form-label">${label}</label><input id="${id}" class="form-control" type="${type || 'text'}" ${type === 'number' ? 'step="0.01"' : ''} value="${escAttr(val == null ? '' : String(val))}" ${extra || ''}></div>`;
   const fields = kind === 'post'
-    ? f('Post group', 'ct-c-group', r.group_name) + f('Post', 'ct-c-name', r.name) + f('Grade', 'ct-c-grade', r.grade) + f('Officers', 'ct-c-officers', r.officers, 'number', 'oninput="ctCorrectRecalc()"') + f('Per officer a month (R)', 'ct-c-unit', r.unit, 'number', 'oninput="ctCorrectRecalc()"') + f('Monthly (R)', 'ct-c-monthly', r.monthly, 'number')
+    ? f('Post group', 'ct-c-group', r.group_name) + f('Post', 'ct-c-name', r.name) + f('Grade', 'ct-c-grade', r.grade) + f('Officers', 'ct-c-officers', r.officers, 'number', 'oninput="ctCorrectRecalc()"') + f('Per officer a month (R)', 'ct-c-unit', r.unit, 'number', 'oninput="ctCorrectRecalc()"') + f('Monthly (R)', 'ct-c-monthly', r.monthly, 'number') + '<div style="grid-column:span 2;overflow-x:auto;">' + ctGridEditorHtml('ct-c-g', ctGridFromRows(ctPostShiftRows(r), ctScopeShiftsN()), () => ctCorrectRecalc()) + '</div>'
     : `<div class="form-group"><label class="form-label">Section</label><select id="ct-c-kind" class="form-control">${CT_ITEM_KIND_ORDER.map(k => `<option value="${k}" ${ctItemKind(r.kind) === k ? 'selected' : ''}>${CT_ITEM_KIND_LABELS[k]}</option>`).join('')}</select></div>` + f('Item', 'ct-c-name', r.name) + f('Quantity', 'ct-c-qty', r.quantity, 'number', 'oninput="ctCorrectRecalc()"') + f('Per unit a month (R)', 'ct-c-unit', r.unit, 'number', 'oninput="ctCorrectRecalc()"') + f('Monthly (R)', 'ct-c-monthly', r.monthly, 'number') + f('Once-off (R)', 'ct-c-once', r.once_off, 'number');
   showModal(`
     <div class="modal-overlay" onmousedown="if(event.target===this)this._md=Date.now()" onclick="if(event.target===this&&Date.now()-this._md<300)closeModal()">
@@ -7808,6 +7905,9 @@ async function oppScopeCorrectSave(kind, id) {
   const S = _oppContract, g = x => (document.getElementById(x) || {}).value, table = kind === 'post' ? 'contract_posts' : 'contract_items';
   const r = (kind === 'post' ? S.posts : S.items).find(x => +x.id === +id); if (!r) return;
   const reason = (g('ct-c-reason') || '').trim(); if (!reason) { showStatus('Give the reason for the correction', 'error'); return; }
+  const grid = kind === 'post' ? ctGridRead('ct-c-g') : null;   // a post and its shift schedule are one thing
+  if (grid && !ctGridStaffed(grid)) { showStatus('The post keeps a shift schedule: at least one staffed shift with a start and an end', 'error'); return; }
+  if (grid && ctGridProblem(grid)) { showStatus(ctGridProblem(grid), 'error'); return; }
   const num = s => s === '' || s == null ? null : (isNaN(+s) ? NaN : Math.round(+s * 100) / 100);
   const after = kind === 'post'
     ? { group_name: (g('ct-c-group') || '').trim() || null, name: (g('ct-c-name') || '').trim(), grade: (g('ct-c-grade') || '').trim() || null, officers: num(g('ct-c-officers')) || 0, unit: num(g('ct-c-unit')), monthly: num(g('ct-c-monthly')) || 0 }
@@ -7816,6 +7916,11 @@ async function oppScopeCorrectSave(kind, id) {
   if (Object.values(after).some(v => Number.isNaN(v))) { showStatus('The figures are numbers', 'error'); return; }
   const before = {}; Object.keys(after).forEach(k => { before[k] = r[k] == null ? null : r[k]; });
   const diff = Object.keys(after).filter(k => String(after[k] == null ? '' : after[k]) !== String(before[k] == null ? '' : before[k]));
+  if (grid) {   // the schedule: changed cells, or a changed monthly re-pricing the rows, or a row that never had its own
+    const rows = ctRowsFromGrid(grid, after.monthly), was = ctPostShiftRows(r);
+    if (ctRowsSig(rows) !== ctRowsSig(was)) { diff.push('shift_rows'); before.shift_rows = was; after.shift_rows = rows; }
+    else if (diff.includes('monthly') || !(Array.isArray(r.shift_rows) && r.shift_rows.length)) after.shift_rows = rows;
+  }
   if (!diff.length) { showStatus('Nothing changed', 'error'); return; }
   const now = new Date().toISOString(), me = currentUser.personId;
   const change = { op: 'correct', kind, id: +id, name: r.name, fields: diff, before: Object.fromEntries(diff.map(k => [k, before[k]])), after: Object.fromEntries(diff.map(k => [k, after[k]])) };
@@ -7852,9 +7957,9 @@ function ctChangesBuilderHtml(v) {
 function ctChangeText(c) {
   const m = x => ctMoney(x);
   switch (c.op) {
-    case 'add_post': return 'Added post ' + (c.name || '') + (c.grade ? ' (' + c.grade + ')' : '') + ': ' + (+c.officers || 0) + ' officer' + (+c.officers === 1 ? '' : 's') + ' at ' + m(c.unit) + ' = ' + m(c.monthly) + ' a month';
+    case 'add_post': return 'Added post ' + (c.name || '') + (c.grade ? ' (' + c.grade + ')' : '') + ': ' + (+c.officers || 0) + ' officer' + (+c.officers === 1 ? '' : 's') + ' at ' + m(c.unit) + ' = ' + m(c.monthly) + ' a month' + (c.grid ? ' · ' + ctGridText(c.grid) : '') + ctOverrideText(c);
     case 'remove_post': return 'Removed post ' + (c.name || '') + ' (' + m(c.monthly) + ' a month)';
-    case 'change_post': return 'Changed post ' + (c.name || '') + ': ' + (+c.officers_before || 0) + ' → ' + (+c.officers || 0) + ' officers, ' + m(c.unit_before) + ' → ' + m(c.unit) + ' each, ' + m(c.monthly_before) + ' → ' + m(c.monthly) + ' a month';
+    case 'change_post': return 'Changed post ' + (c.name || '') + ': ' + (+c.officers_before || 0) + ' → ' + (+c.officers || 0) + ' officers, ' + m(c.unit_before) + ' → ' + m(c.unit) + ' each, ' + m(c.monthly_before) + ' → ' + m(c.monthly) + ' a month' + (c.grid_on && c.grid ? ' · schedule now ' + ctGridText(c.grid) : '') + ctOverrideText(c);
     case 'add_item': return 'Added ' + (CT_ITEM_KIND_LABELS[ctItemKind(c.kind)] || 'item').replace(/s$/, '').toLowerCase() + ' ' + (c.name || '') + ': ' + (+c.quantity || 0) + ' at ' + m(c.unit) + ' = ' + m(c.monthly) + ' a month' + (+c.once_off ? ' + ' + m(c.once_off) + ' once-off' : '');
     case 'remove_item': return 'Removed item ' + (c.name || '') + ' (' + m(c.monthly) + ' a month)';
     case 'change_item': return 'Changed item ' + (c.name || '') + ': ' + (+c.quantity_before || 0) + ' → ' + (+c.quantity || 0) + ', ' + m(c.monthly_before) + ' → ' + m(c.monthly) + ' a month';
@@ -7862,6 +7967,7 @@ function ctChangeText(c) {
     default: return c.op || '';
   }
 }
+function ctOverrideText(c) { return c.officers_override != null && c.officers_derived != null && +c.officers_override !== +c.officers_derived ? ' · officers set by hand (the grid needs ' + c.officers_derived + '): ' + (c.officers_reason || 'no reason') : ''; }
 function ctChangeDelta(c) {
   switch (c.op) {
     case 'add_post': case 'add_item': return +c.monthly || 0;
@@ -7873,7 +7979,7 @@ function ctChangeDelta(c) {
 function ctChangeAdd(op) {
   op = op || (document.getElementById('ct-ch-op') || {}).value; if (!op) return;
   const c = { op };
-  if (op === 'add_post') Object.assign(c, { group_name: (ctActivePosts()[0] || {}).group_name || '', name: '', grade: '', officers: 1, unit: null, monthly: 0 });
+  if (op === 'add_post') Object.assign(c, { group_name: (ctActivePosts()[0] || {}).group_name || '', name: '', grade: '', officers: 0, officers_derived: 0, unit: null, monthly: 0, grid: ctGridDefault(ctScopeShiftsN()) });
   if (op === 'add_item') Object.assign(c, { kind: 'contract', name: '', quantity: 1, unit: null, monthly: 0, once_off: 0 });
   if (op === 'change_post' || op === 'remove_post') { const p = ctActivePosts()[0]; if (!p) { showStatus('No posts to change', 'error'); return; } ctChangeTarget(c, p); }
   if (op === 'change_item' || op === 'remove_item') { const p = ctActiveItems()[0]; if (!p) { showStatus('No items to change', 'error'); return; } ctChangeTarget(c, p); }
@@ -7884,31 +7990,52 @@ function ctChangeTarget(c, r) {   // point a change / remove at an existing row,
   c.id = +r.id; c.name = r.name; c.grade = r.grade || ''; c.group_name = r.group_name || ''; c.kind = r.kind;
   c.officers_before = +r.officers || 0; c.quantity_before = +r.quantity || 0; c.unit_before = r.unit == null ? null : +r.unit; c.monthly_before = +r.monthly || 0;
   c.officers = c.officers_before; c.quantity = c.quantity_before; c.unit = c.unit_before; c.monthly = c.monthly_before; c.once_off = +r.once_off || 0;
+  if (c.op === 'change_post') { const rows = ctPostShiftRows(r); c.officers_derived = rows ? ctGridOfficers(ctGridFromRows(rows)) : null; c.officers_override = null; c.officers_reason = ''; c.grid = null; c.grid_on = false; }
+}
+// The grid of an add or a change edited: officers follow it unless set by hand; the monthly follows the officers.
+function ctChangeGrid(i) {
+  const c = _ctChanges[i]; if (!c || !c.grid) return;
+  c.officers_derived = ctGridOfficers(c.grid);
+  if (c.officers_override == null) { c.officers = c.officers_derived; const o = document.getElementById('ct-ch-o-' + i); if (o) o.value = c.officers ? String(c.officers) : ''; }
+  if (c.unit != null) { c.monthly = Math.round((+c.officers || 0) * c.unit * 100) / 100; const m = document.getElementById('ct-ch-m-' + i); if (m) m.value = String(c.monthly); }
+  const o = document.getElementById('ct-ch-o-' + i); if (o) o.placeholder = String(c.officers_derived || '');
+  ctChangesTotal();
+}
+function ctChangeGridOn(i) {   // a change of post also changes its schedule
+  const c = _ctChanges[i]; if (!c) return; const r = ctActivePosts().find(x => +x.id === +c.id); if (!r) return;
+  c.grid = ctGridFromRows(ctPostShiftRows(r), ctScopeShiftsN()); c.grid_on = true; ctChangesRender();
 }
 function ctChangeSet(i, k, v) {
   const c = _ctChanges[i]; if (!c) return;
   if (k === 'id') { const r = (c.op.endsWith('_post') ? ctActivePosts() : ctActiveItems()).find(x => +x.id === +v); if (r) ctChangeTarget(c, r); ctChangesRender(); return; }
   c[k] = ['officers', 'quantity', 'unit', 'monthly', 'once_off'].includes(k) ? (v === '' ? null : +v) : v;
+  if (k === 'officers' && c.op.endsWith('_post') && c.officers_derived != null) {   // the generator's rule: officers come from the grid; by hand only with a reason
+    c.officers_override = v === '' || +v === +c.officers_derived ? null : +v; if (c.officers_override == null) { c.officers = c.officers_derived; const o = document.getElementById('ct-ch-o-' + i); if (o && v === '') o.value = c.officers ? String(c.officers) : ''; }
+    const rb = document.getElementById('ct-ch-rb-' + i); if (rb) rb.style.display = c.officers_override != null ? '' : 'none';
+  }
   if ((k === 'officers' || k === 'quantity' || k === 'unit') && c.unit != null) { const n = c.op.endsWith('_post') ? c.officers : c.quantity; c.monthly = Math.round((+n || 0) * c.unit * 100) / 100; const m = document.getElementById('ct-ch-m-' + i); if (m) m.value = String(c.monthly); }
   ctChangesTotal();
 }
 function ctChangeRemove(i) { _ctChanges.splice(i, 1); ctChangesRender(); }
 function ctChangesRender() {
   const box = document.getElementById('ct-changes'); if (!box) return;
-  const inp = (i, k, v, w, ph) => `<input class="form-control" style="font-size:12px;padding:3px 6px;height:auto;width:${w || 80}px;" value="${escAttr(v == null ? '' : String(v))}" placeholder="${escAttr(ph || '')}" oninput="ctChangeSet(${i}, '${k}', this.value)" ${['officers', 'quantity', 'unit', 'monthly', 'once_off'].includes(k) ? 'type="number" step="0.01"' : ''} ${k === 'monthly' ? `id="ct-ch-m-${i}"` : ''}>`;
+  const inp = (i, k, v, w, ph) => `<input class="form-control" style="font-size:12px;padding:3px 6px;height:auto;width:${w || 80}px;" value="${escAttr(v == null ? '' : String(v))}" placeholder="${escAttr(ph || '')}" oninput="ctChangeSet(${i}, '${k}', this.value)" ${['officers', 'quantity', 'unit', 'monthly', 'once_off'].includes(k) ? 'type="number" step="0.01"' : ''} ${k === 'monthly' ? `id="ct-ch-m-${i}"` : k === 'officers' ? `id="ct-ch-o-${i}"` : ''}>`;
+  const reason = (i, c) => c.officers_derived == null ? '' : `<span id="ct-ch-rb-${i}" style="display:${c.officers_override != null ? '' : 'none'};flex-basis:100%;"><span style="color:#991B1B;">The grid needs ${c.officers_derived || 0} officer${c.officers_derived === 1 ? '' : 's'}; say why ${escHtml(c.name || 'the post')} has ${c.officers_override == null ? '' : c.officers_override}:</span> <input class="form-control" style="font-size:12px;padding:3px 6px;height:auto;width:320px;display:inline-block;" value="${escAttr(c.officers_reason || '')}" placeholder="Reason (recorded on the post)" oninput="ctChangeSet(${i}, 'officers_reason', this.value)"></span>`;
+  const grid = (i, c) => c.grid ? ctGridEditorHtml('ct-ch-g-' + i, c.grid, () => ctChangeGrid(i)) : '';
   const pick = (i, rows, id) => `<select class="form-control" style="font-size:12px;padding:3px 6px;height:auto;max-width:260px;" onchange="ctChangeSet(${i}, 'id', this.value)">${rows.map(r => `<option value="${+r.id}" ${+r.id === +id ? 'selected' : ''}>${escHtml((r.group_name ? r.group_name + ' · ' : '') + r.name + (r.grade ? ' (' + r.grade + ')' : '') + ' — ' + ctMoney(r.monthly))}</option>`).join('')}</select>`;
   const kindSel = (i, k) => `<select class="form-control" style="font-size:12px;padding:3px 6px;height:auto;" onchange="ctChangeSet(${i}, 'kind', this.value)">${CT_ITEM_KIND_ORDER.map(x => `<option value="${x}" ${x === k ? 'selected' : ''}>${CT_ITEM_KIND_LABELS[x]}</option>`).join('')}</select>`;
   box.innerHTML = _ctChanges.length ? _ctChanges.map((c, i) => {
     const label = (CT_CHANGE_OPS.find(o => o[0] === c.op) || ['', c.op])[1].replace(/ \(.*\)$/, '');
     let f = '';
-    if (c.op === 'add_post') f = inp(i, 'group_name', c.group_name, 120, 'Post group') + inp(i, 'name', c.name, 160, 'Post') + inp(i, 'grade', c.grade, 50, 'Gr') + '<span>officers</span>' + inp(i, 'officers', c.officers, 60) + '<span>× R</span>' + inp(i, 'unit', c.unit, 90, 'per officer') + '<span>=</span>' + inp(i, 'monthly', c.monthly, 100);
-    else if (c.op === 'change_post') f = pick(i, ctActivePosts(), c.id) + '<span>officers</span>' + inp(i, 'officers', c.officers, 60) + '<span>× R</span>' + inp(i, 'unit', c.unit, 90) + '<span>=</span>' + inp(i, 'monthly', c.monthly, 100);
+    if (c.op === 'add_post') f = inp(i, 'group_name', c.group_name, 120, 'Post group') + inp(i, 'name', c.name, 160, 'Post') + inp(i, 'grade', c.grade, 50, 'Gr') + '<span>officers</span>' + inp(i, 'officers', c.officers || '', 60, String(c.officers_derived || '')) + '<span>× R</span>' + inp(i, 'unit', c.unit, 90, 'per officer') + '<span>=</span>' + inp(i, 'monthly', c.monthly, 100) + reason(i, c) + grid(i, c);
+    else if (c.op === 'change_post') f = pick(i, ctActivePosts(), c.id) + '<span>officers</span>' + inp(i, 'officers', c.officers, 60, String(c.officers_derived || '')) + '<span>× R</span>' + inp(i, 'unit', c.unit, 90) + '<span>=</span>' + inp(i, 'monthly', c.monthly, 100) + (c.grid_on ? '' : `<a href="#" style="font-size:12px;" onclick="ctChangeGridOn(${i}); return false;">Change the shift schedule too</a>`) + reason(i, c) + grid(i, c);
     else if (c.op === 'remove_post') f = pick(i, ctActivePosts(), c.id);
     else if (c.op === 'add_item') f = kindSel(i, c.kind) + inp(i, 'name', c.name, 160, 'Item') + '<span>qty</span>' + inp(i, 'quantity', c.quantity, 60) + '<span>× R</span>' + inp(i, 'unit', c.unit, 90, 'per unit') + '<span>=</span>' + inp(i, 'monthly', c.monthly, 100) + '<span>once-off R</span>' + inp(i, 'once_off', c.once_off, 90);
     else if (c.op === 'change_item') f = pick(i, ctActiveItems(), c.id) + '<span>qty</span>' + inp(i, 'quantity', c.quantity, 60) + '<span>× R</span>' + inp(i, 'unit', c.unit, 90) + '<span>=</span>' + inp(i, 'monthly', c.monthly, 100);
     else if (c.op === 'remove_item') f = pick(i, ctActiveItems(), c.id);
     return `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:6px 8px;border:1px solid var(--border);border-radius:6px;margin-bottom:4px;font-size:12px;"><b style="min-width:92px;">${escHtml(label)}</b>${f}<button class="btn btn-ghost btn-sm" style="margin-left:auto;font-size:12px;color:var(--red);" onclick="ctChangeRemove(${i})" title="Drop this change">✕</button></div>`;
   }).join('') : '<div style="font-size:12px;color:var(--text3);padding:4px 0;">No changes to the posts and items listed. A variation that only changes the money or the term needs none.</div>';
+  _ctChanges.forEach((c, i) => { if (c.grid) ctGridRead('ct-ch-g-' + i); });
   ctChangesTotal();
 }
 function ctChangesTotal() {
@@ -7922,7 +8049,7 @@ function ctChangesTotal() {
 // A quoted variation: the issued proposal against the contract as it stands → the differences as changes.
 function ctChangesFromDoc(docId) {
   const doc = ctDocById(docId); if (!doc) return;
-  const { posts, items } = ctScopeRowsFromDoc(doc, null);
+  const { posts, items, skipped } = ctScopeRowsFromDoc(doc, null);
   const pk = r => [r.group_name || '', r.name || '', r.grade || ''].join('|').toLowerCase(), ik = r => [ctItemKind(r.kind), r.name || ''].join('|').toLowerCase();
   const out = [];
   const curP = new Map(ctActivePosts().map(r => [pk(r), r])), curI = new Map(ctActiveItems().map(r => [ik(r), r])), curK = new Map(ctActiveItems().filter(r => r.source_key).map(r => [String(r.source_key), r]));
@@ -7939,7 +8066,7 @@ function ctChangesFromDoc(docId) {
   const ref = document.getElementById('ct-v-ref'); if (ref && !ref.value) ref.value = doc.proposal_ref || '';
   const dt = document.getElementById('ct-v-date'); if (dt && doc.issued_at && !dt.dataset.typed) dt.value = String(doc.issued_at).slice(0, 10);
   ctChangesRender();
-  showStatus(out.length ? out.length + ' difference' + (out.length === 1 ? '' : 's') + ' between ' + ctDocLabel(doc) + ' and the ' + oppKindWord() + ' listed' : ctDocLabel(doc) + ' matches the ' + oppKindWord() + ' as it stands');
+  showStatus((out.length ? out.length + ' difference' + (out.length === 1 ? '' : 's') + ' between ' + ctDocLabel(doc) + ' and the ' + oppKindWord() + ' listed' : ctDocLabel(doc) + ' matches the ' + oppKindWord() + ' as it stands') + ctSkippedText(skipped), skipped.length ? 'error' : undefined);
 }
 function ctChangesClean() {
   return _ctChanges.map(c => { const o = {}; Object.keys(c).forEach(k => { if (c[k] !== undefined) o[k] = c[k]; }); return o; });
@@ -7948,23 +8075,31 @@ function ctChangesValid() {
   for (const c of _ctChanges) {
     if ((c.op === 'add_post' || c.op === 'add_item') && !(c.name || '').trim()) return 'Name the ' + (c.op === 'add_post' ? 'post' : 'item') + ' being added';
     if ((c.op === 'change_post' || c.op === 'remove_post' || c.op === 'change_item' || c.op === 'remove_item') && !c.id) return 'Pick the row the change applies to';
+    if (c.op === 'add_post' || (c.op === 'change_post' && c.grid_on)) {   // a post and its shift schedule are one thing
+      const nm = c.name || 'the post';
+      if (!c.grid || !ctGridStaffed(c.grid)) return 'Give ' + nm + ' its shift schedule: at least one staffed shift with a start and an end';
+      const bad = ctGridProblem(c.grid); if (bad) return nm + ': ' + bad;
+    }
+    if (c.op.endsWith('_post') && c.op !== 'remove_post' && c.officers_override != null && !(c.officers_reason || '').trim()) return 'Say why ' + (c.name || 'the post') + ' has ' + c.officers_override + ' officer' + (+c.officers_override === 1 ? '' : 's') + ' when its shift schedule needs ' + (c.officers_derived || 0);
+    if (c.op.endsWith('_post') && c.op !== 'remove_post' && !(+c.officers > 0)) return (c.name || 'The post') + ' needs at least one officer';
     if (['officers', 'quantity', 'unit', 'monthly', 'once_off'].some(k => c[k] != null && Number.isNaN(+c[k]))) return 'The figures are numbers';
   }
   const ids = _ctChanges.filter(c => c.id).map(c => c.op.slice(-4) + c.id);
   if (new Set(ids).size !== ids.length) return 'One row is changed twice in the list';
   return '';
 }
+function ctOverrideNote(c) { return c.officers_override != null && c.officers_derived != null && +c.officers_override !== +c.officers_derived ? 'Officers set by hand to ' + c.officers_override + ' (the shift schedule needs ' + c.officers_derived + '): ' + (c.officers_reason || '').trim() : null; }
 // Applies a saved variation's change list to the rows: adds open rows, removes close rows, changes close and reopen.
 async function ctScopeApplyChanges(v, changes) {
   const now = new Date().toISOString(), me = currentUser.personId, day = v.effective_date, closeP = { status: 'removed', effective_to: day, removed_variation_id: v.id, updated_at: now, updated_by: me };
   const addsP = [], addsI = [];
   for (const c of changes) {
-    if (c.op === 'add_post') addsP.push({ deal_id: oppData.id, group_name: c.group_name || null, name: c.name, grade: c.grade || null, officers: +c.officers || 0, unit: c.unit == null ? null : +c.unit, monthly: +c.monthly || 0, shift_rows: c.shift_rows || null, status: 'active', effective_from: day, variation_id: v.id, source_doc_id: _ctChangesDoc, created_by: me });
+    if (c.op === 'add_post') addsP.push({ deal_id: oppData.id, group_name: c.group_name || null, name: c.name, grade: c.grade || null, officers: +c.officers || 0, unit: c.unit == null ? null : +c.unit, monthly: +c.monthly || 0, shift_rows: c.grid ? ctRowsFromGrid(c.grid, +c.monthly || 0) : ctRowsPriced(c.shift_rows, +c.monthly || 0), note: ctOverrideNote(c), status: 'active', effective_from: day, variation_id: v.id, source_doc_id: _ctChangesDoc, created_by: me });
     else if (c.op === 'add_item') addsI.push({ deal_id: oppData.id, kind: ctItemKind(c.kind), source_key: c.source_key || null, name: c.name, quantity: +c.quantity || 0, unit: c.unit == null ? null : +c.unit, monthly: +c.monthly || 0, once_off: +c.once_off || 0, status: 'active', effective_from: day, variation_id: v.id, source_doc_id: _ctChangesDoc, created_by: me });
     else if (c.op === 'remove_post') await api('contract_posts', 'PATCH', closeP, 'id=eq.' + c.id, { prefer: 'return=minimal' });
     else if (c.op === 'remove_item') await api('contract_items', 'PATCH', closeP, 'id=eq.' + c.id, { prefer: 'return=minimal' });
     else if (c.op === 'change_post') { const old = (_oppContract.posts || []).find(r => +r.id === +c.id) || {}; await api('contract_posts', 'PATCH', closeP, 'id=eq.' + c.id, { prefer: 'return=minimal' });
-      addsP.push({ deal_id: oppData.id, group_name: old.group_name || null, name: old.name || c.name, grade: old.grade || null, area: old.area || null, officers: +c.officers || 0, unit: c.unit == null ? null : +c.unit, monthly: +c.monthly || 0, shift_rows: c.shift_rows || old.shift_rows || null, source_post_id: old.source_post_id || null, source_doc_id: _ctChangesDoc || old.source_doc_id || null, status: 'active', effective_from: day, variation_id: v.id, note: 'changed by ' + (v.reference || 'variation'), created_by: me }); }
+      addsP.push({ deal_id: oppData.id, group_name: old.group_name || null, name: old.name || c.name, grade: old.grade || null, area: old.area || null, officers: +c.officers || 0, unit: c.unit == null ? null : +c.unit, monthly: +c.monthly || 0, shift_rows: c.grid_on && c.grid ? ctRowsFromGrid(c.grid, +c.monthly || 0) : ctRowsPriced(c.shift_rows || ctPostShiftRows(old), +c.monthly || 0), note: ctOverrideNote(c) || old.note || null, source_post_id: old.source_post_id || null, source_doc_id: _ctChangesDoc || old.source_doc_id || null, status: 'active', effective_from: day, variation_id: v.id, note: 'changed by ' + (v.reference || 'variation'), created_by: me }); }
     else if (c.op === 'change_item') { const old = (_oppContract.items || []).find(r => +r.id === +c.id) || {}; await api('contract_items', 'PATCH', closeP, 'id=eq.' + c.id, { prefer: 'return=minimal' });
       addsI.push({ deal_id: oppData.id, kind: ctItemKind(old.kind || c.kind), source_key: old.source_key || null, name: old.name || c.name, quantity: +c.quantity || 0, unit: c.unit == null ? null : +c.unit, monthly: +c.monthly || 0, once_off: +(c.once_off != null ? c.once_off : old.once_off) || 0, source_doc_id: _ctChangesDoc || old.source_doc_id || null, status: 'active', effective_from: day, variation_id: v.id, note: 'changed by ' + (v.reference || 'variation'), created_by: me }); }
   }
@@ -9444,9 +9579,10 @@ async function oppPlanTabRefresh(secured) {
   const dealId = oppData && +oppData.id;
   if (!dealId) { btn.style.display = 'none'; box.innerHTML = ''; return; }
   const draft = !secured;
+  const kind = oppPlanKind();
+  if (kind === 'startup') { btn.style.display = 'none'; box.innerHTML = ''; return; }   // v7.10.125 (Richard 2026-12-29): no Project Plan on contracts for now; saved start-up plans are kept, not shown
   btn.style.display = '';
   box.innerHTML = '<div style="padding:20px;color:var(--text3);">Loading…</div>';
-  const kind = oppPlanKind();
   let plan = null, ms = [], ts = [];
   try {
     ({ plan, ms, ts } = await oppPlanSummary(dealId));
@@ -17042,6 +17178,7 @@ function pgIssueBlockers() {
   if (!pgTemplateLoaded()) { why.push('the template of this proposal is no longer available — choose another template'); return why; }
   { const pr = pgPricing();   // v7.10.28: the calculation must exist, be current and be clean
     if (pr.errors.length) why.push(pr.errors.length === 1 ? 'cannot be priced: ' + pr.errors[0] : pr.errors.length + ' costing problems (see the posts\' Costing sections and the Site Mobility tab)');
+    pr.groups.forEach(g => { if (g.other) return; g.posts.forEach(p => { if (Array.isArray(p.shiftRows) && !p.shiftRows.length) why.push((p.name || 'a post') + ' has no shift schedule — a post is quoted with its shifts (Posts tab)'); }); });   // a post and its shift schedule are one thing (2026-12-29)
     if (!pgState.snapshot) why.push('the quote has not been calculated yet (Pricing tab → Calculate)');
     else if (pr.stale) why.push('the quote changed since it was calculated (Pricing tab → Recalculate)');
     else if (pbPriceBasis() !== 'monthly' && !pr.perShift) why.push('per-shift pricing is selected but the calculation carries no per-shift rates'); }
@@ -17301,7 +17438,7 @@ async function ctScopeSeedAfterIssue(row, q) {
     const haveI = have.length ? [1] : await api('contract_items', 'GET', null, 'deal_id=eq.' + deal.id + '&select=id&limit=1', { silent: true });
     if (have.length || haveI.length) return;
     const n = await ctScopeSeed(deal.id, row, deal.start_date || String(row.issued_at || '').slice(0, 10) || null, currentUser && currentUser.personId);
-    if (n.posts || n.items) showStatus('The contract\'s Posts and Support items taken from ' + ctDocLabel(row) + ': ' + n.posts + ' post' + (n.posts === 1 ? '' : 's') + ', ' + n.items + ' item' + (n.items === 1 ? '' : 's') + '.');
+    if (n.posts || n.items) showStatus('The contract\'s Posts and Support items taken from ' + ctDocLabel(row) + ': ' + n.posts + ' post' + (n.posts === 1 ? '' : 's') + ', ' + n.items + ' item' + (n.items === 1 ? '' : 's') + '.' + ctSkippedText(n.skipped), n.skipped.length ? 'error' : undefined);
     if (open && _oppContract.dealId === +deal.id) await oppScopeReload();
   } catch (e) { if (!ctIsMissingErr(e)) showStatus('Contract posts not loaded: ' + e.message, 'error'); }
 }
@@ -26515,11 +26652,19 @@ async function loadOppContacts(dealId) {
     allData['dmu_roles'] = dmuRoles;
     // Derive each contact's job title from their open affiliation at this deal's org
     // (title lives on the affiliation now, not on the person record).
-    const affTitle = {};
+    const affTitle = {}, atClient = new Set(), elsewhere = {};
     if (oppData?.org_id) {
       try {
         const affs = await apiGet('person_organisation_roles', `org_id=eq.${oppData.org_id}&end_date=is.null&select=person_id,job_title`);
-        affs.forEach(a => { if (a.job_title) affTitle[+a.person_id] = a.job_title; });
+        affs.forEach(a => { atClient.add(+a.person_id); if (a.job_title) affTitle[+a.person_id] = a.job_title; });
+      } catch (e) {}
+    }
+    const others = contacts.map(c => +c.person_id).filter(id => !atClient.has(id));   // v7.10.125: where the other contacts work
+    if (others.length) {
+      try {
+        const affs = await apiGet('person_organisation_roles', `person_id=in.(${others.join(',')})&end_date=is.null&select=person_id,org_id,job_title`);
+        if (!allData['organisations']) allData['organisations'] = await apiGet('organisations', 'select=*');
+        affs.forEach(a => { const o = (allData['organisations'] || []).find(x => +x.id === +a.org_id); if (!elsewhere[+a.person_id]) elsewhere[+a.person_id] = { org: o ? o.name : '', title: a.job_title || '' }; });
       } catch (e) {}
     }
     contacts.forEach(c => {
@@ -26529,7 +26674,9 @@ async function loadOppContacts(dealId) {
         id: c.id,
         personId: c.person_id,
         name: p ? [p.first_name, p.last_name].filter(Boolean).join(' ') : 'Unknown',
-        title: affTitle[+c.person_id] || '',
+        title: affTitle[+c.person_id] || (elsewhere[+c.person_id] || {}).title || '',
+        isClient: atClient.has(+c.person_id),
+        org: atClient.has(+c.person_id) ? '' : ((elsewhere[+c.person_id] || {}).org || ''),
         phone: p?.phone || '',
         dmuRole: dmu?.name || '',
         dmuRoleId: c.dmu_role_id,
@@ -26554,10 +26701,24 @@ function renderOppContacts() {
     list.innerHTML = '<div style="text-align:center;padding:40px;color:var(--text3);">No contacts added yet</div>';
     return;
   }
-  list.innerHTML = `
+  // v7.10.125 (Richard 2026-12-29 "differentiate between client and other contacts"): the client's own people (an open
+  // affiliation at the client) in one list, everyone else in another with where they work.
+  const secured = oppKindWord() !== 'deal', clientRows = oppContacts.filter(c => c.isClient !== false), otherRows = oppContacts.filter(c => c.isClient === false);
+  const org = (allData['organisations'] || []).find(o => +o.id === +(oppData && oppData.org_id));
+  const head = (t, n, sub) => `<div style="display:flex;align-items:baseline;gap:8px;margin:${t === 'Client contacts' ? '0' : '18px'} 0 6px;"><div style="font-size:13px;font-weight:700;color:var(--navy);">${escHtml(t)}</div><div style="font-size:12px;color:var(--text3);">${n} · ${escHtml(sub)}</div></div>`;
+  const table = rows => rows.length ? oppContactsTable(rows) : '<div style="padding:12px;color:var(--text3);font-size:12px;border:1px dashed var(--border);border-radius:6px;">None</div>';
+  if (secured || otherRows.length) {
+    list.innerHTML = head('Client contacts', clientRows.length, org ? 'people at ' + org.name : 'people at the client') + table(clientRows) + head('Other contacts', otherRows.length, 'consultants, agents and others involved, with where they work') + table(otherRows);
+    return;
+  }
+  list.innerHTML = oppContactsTable(oppContacts);
+}
+function oppContactsTable(rows) {
+  const showOrg = rows.some(c => c.isClient === false);
+  return `
     <table style="width:100%;border-collapse:collapse;font-size:13px;">
       <thead><tr style="background:var(--bg);text-align:left;">
-        <th style="padding:8px 12px;font-size:11px;font-weight:700;color:var(--text3);text-transform:uppercase;">Name</th>
+        <th style="padding:8px 12px;font-size:11px;font-weight:700;color:var(--text3);text-transform:uppercase;">Name</th>${showOrg ? '<th style="padding:8px 12px;font-size:11px;font-weight:700;color:var(--text3);text-transform:uppercase;">Organisation</th>' : ''}
         <th style="padding:8px 12px;font-size:11px;font-weight:700;color:var(--text3);text-transform:uppercase;">Title</th>
         <th style="padding:8px 12px;font-size:11px;font-weight:700;color:var(--text3);text-transform:uppercase;">Phone</th>
         <th style="padding:8px 12px;font-size:11px;font-weight:700;color:var(--text3);text-transform:uppercase;">DMU Role</th>
@@ -26565,9 +26726,9 @@ function renderOppContacts() {
         <th style="padding:8px 12px;"></th>
       </tr></thead>
       <tbody>
-        ${oppContacts.map((c, i) => `
+        ${rows.map(c => { const i = oppContacts.indexOf(c); return `
           <tr style="border-top:1px solid var(--border);">
-            <td style="padding:10px 12px;font-weight:600;">${c.name}</td>
+            <td style="padding:10px 12px;font-weight:600;">${escHtml(c.name)}</td>${showOrg ? `<td style="padding:10px 12px;color:var(--text2);">${escHtml(c.org || '') || '—'}</td>` : ''}
             <td style="padding:10px 12px;color:var(--text2);">${c.title || '—'}</td>
             <td style="padding:10px 12px;color:var(--text2);">${c.phone || '—'}</td>
             <td style="padding:10px 12px;"><span class="badge badge-blue">${c.dmuRole || '—'}</span></td>
@@ -26576,7 +26737,7 @@ function renderOppContacts() {
               <button class="btn btn-ghost btn-sm" onclick="editOppContact(${i})">Edit</button>
               <button class="btn btn-danger btn-sm" onclick="removeOppContact(${i})">Remove</button>
             </td>
-          </tr>`).join('')}
+          </tr>`; }).join('')}
       </tbody>
     </table>`;
 }
