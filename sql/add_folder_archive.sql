@@ -1,4 +1,4 @@
--- v7.10.122 — Files tab: only the newest invoice(s) / proposal(s) at the top, earlier ones in an
+-- v7.10.124 — Files tab: only the newest invoice(s) / proposal(s) at the top, earlier ones in an
 -- "Older" sub-folder, filed automatically; sub-folders under every main folder.
 -- Richard 2026-12-29: "under files, only want to see the most recent invoice(s), older ones on
 -- request. same with proposals. would like the ability to create sub folders. older
