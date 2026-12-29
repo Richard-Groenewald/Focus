@@ -12796,39 +12796,121 @@ async function oppFileBlob(id) {
   return resp.blob();
 }
 function _invLatin1(bytes) { let s = ''; for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 32768)); return s; }
+// Inflate one PDF stream (zlib, else raw deflate). Chromium's DecompressionStream can sit forever on a
+// damaged stream, so each try is raced against a short timeout and gives '' rather than hanging the tab.
+async function _invInflate(bytes) {
+  for (const fmt of ['deflate', 'deflate-raw']) {
+    try {
+      const out = await Promise.race([
+        new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream(fmt))).arrayBuffer(),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 2500)),
+      ]);
+      return _invLatin1(new Uint8Array(out));
+    } catch (e) { if (e && e.message === 'timeout') return null; }
+  }
+  return null;
+}
+// A ToUnicode CMap (bfchar / bfrange) → Map of 2-byte code → text. Microsoft Print to PDF, which Pastel's
+// invoices come through, writes Type0 fonts whose strings are glyph ids; the CMap is the only way back to letters.
+function _invCMap(src) {
+  const map = new Map();
+  const hex2str = h => { let s = ''; for (let k = 0; k + 4 <= h.length; k += 4) s += String.fromCharCode(parseInt(h.slice(k, k + 4), 16)); return s; };
+  let m;
+  const rc = /beginbfchar([\s\S]*?)endbfchar/g;
+  while ((m = rc.exec(src))) { const pairs = m[1].match(/<[0-9a-fA-F]+>\s*<[0-9a-fA-F]*>/g) || []; pairs.forEach(pr => { const h = pr.match(/<([0-9a-fA-F]*)>/g).map(x => x.slice(1, -1)); map.set(parseInt(h[0], 16), hex2str(h[1])); }); }
+  const rr = /beginbfrange([\s\S]*?)endbfrange/g;
+  while ((m = rr.exec(src))) {
+    const re = /<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*(<[0-9a-fA-F]*>|\[[^\]]*\])/g; let r;
+    while ((r = re.exec(m[1]))) {
+      const lo = parseInt(r[1], 16), hi = Math.min(parseInt(r[2], 16), lo + 65535);
+      if (r[3][0] === '[') { const list = (r[3].match(/<([0-9a-fA-F]*)>/g) || []).map(x => hex2str(x.slice(1, -1))); for (let c = lo; c <= hi && c - lo < list.length; c++) map.set(c, list[c - lo]); }
+      else { const base = hex2str(r[3]); if (!base) continue; const last = base.charCodeAt(base.length - 1); for (let c = lo; c <= hi; c++) map.set(c, base.slice(0, -1) + String.fromCharCode(last + (c - lo))); }
+    }
+  }
+  return map;
+}
 async function invPdfText(blob) {
   if (typeof DecompressionStream !== 'function' || !blob) return '';
   const raw = _invLatin1(new Uint8Array(await blob.arrayBuffer()));
   if (!/^%PDF/.test(raw)) return '';
-  const out = [];
-  const re = /stream\r?\n/g; let m, n = 0;
-  while ((m = re.exec(raw)) && n < 400) {
-    const start = m.index + m[0].length;
-    const end = raw.indexOf('endstream', start); if (end < 0) break;
-    re.lastIndex = end; n++;
-    const dict = raw.slice(Math.max(0, raw.lastIndexOf('obj', m.index)), m.index);
-    if (/\/Subtype\s*\/(Image|Type1C|CIDFontType0C|OpenType)|\/FontFile|\/ObjStm|\/XRef|\/ICCBased|\/Metadata/.test(dict)) continue;
-    let body = raw.slice(start, end).replace(/\r?\n$/, '');   // the line break before endstream is not data
-    const len = /\/Length\s+(\d+)(?!\s+0\s+R)/.exec(dict);
-    if (len && +len[1] > 0 && +len[1] <= body.length) body = body.slice(0, +len[1]);
-    if (/\/FlateDecode/.test(dict)) {
-      const bytes = Uint8Array.from(body, c => c.charCodeAt(0) & 255);
-      body = null;
-      for (const fmt of ['deflate', 'deflate-raw']) {
-        try { body = _invLatin1(new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream(fmt))).arrayBuffer())); break; } catch (e) {}
-      }
-      if (body == null) continue;
-    } else if (/\/Filter/.test(dict)) continue;
-    if (!/\b(Tj|TJ|ET)\b/.test(body)) continue;
-    out.push(invContentText(body));
+  // Objects: number → { dict, body (stream data, trimmed to /Length) }.
+  const objs = new Map();
+  const ro = /(\d+)\s+0\s+obj\b/g; let m;
+  while ((m = ro.exec(raw))) {
+    const at = m.index + m[0].length;
+    const endobj = raw.indexOf('endobj', at); const st = raw.indexOf('stream', at);
+    const hasStream = st >= 0 && (endobj < 0 || st < endobj) && /^stream\r?\n/.test(raw.slice(st, st + 8));
+    const dict = raw.slice(at, hasStream ? st : (endobj < 0 ? at : endobj));
+    let body = null;
+    if (hasStream) {
+      const s0 = st + (/^stream\r\n/.test(raw.slice(st, st + 8)) ? 8 : 7);
+      const e0 = raw.indexOf('endstream', s0); body = raw.slice(s0, e0 < 0 ? raw.length : e0).replace(/\r?\n$/, '');
+      const len = /\/Length\s+(\d+)(?!\s+0\s+R)/.exec(dict); if (len && +len[1] > 0 && +len[1] <= body.length) body = body.slice(0, +len[1]);
+    }
+    objs.set(+m[1], { dict, body });
   }
-  return out.join('\n');
+  const inflated = new Map();
+  const data = async n => {
+    if (inflated.has(n)) return inflated.get(n);
+    const o = objs.get(n); let out = null;
+    if (o && o.body != null) {
+      if (/\/FlateDecode/.test(o.dict)) out = await _invInflate(Uint8Array.from(o.body, c => c.charCodeAt(0) & 255));
+      else if (!/\/Filter/.test(o.dict)) out = o.body;
+    }
+    inflated.set(n, out); return out;
+  };
+  // Fonts: object → CMap (null when the font has no ToUnicode).
+  const cmaps = new Map();
+  const fontMap = async n => {
+    if (cmaps.has(n)) return cmaps.get(n);
+    const o = objs.get(n); let cm = null;
+    if (o) { const tu = /\/ToUnicode\s+(\d+)\s+0\s+R/.exec(o.dict); const src = tu ? await data(+tu[1]) : null; if (src) cm = _invCMap(src); cm = { map: cm, type0: /\/Subtype\s*\/Type0/.test(o.dict) }; }
+    cmaps.set(n, cm); return cm;
+  };
+  const fontsIn = async dict => {   // /Resources (inline or indirect) → { F1: fontObj }
+    let res = dict; const rr = /\/Resources\s+(\d+)\s+0\s+R/.exec(dict); if (rr && objs.get(+rr[1])) res = objs.get(+rr[1]).dict;
+    const fd = /\/Font\s*<<([\s\S]*?)>>/.exec(res); let fontDict = fd ? fd[1] : '';
+    const fr = /\/Font\s+(\d+)\s+0\s+R/.exec(res); if (!fd && fr && objs.get(+fr[1])) fontDict = objs.get(+fr[1]).dict;
+    const out = {}; const rf = /\/(\w+)\s+(\d+)\s+0\s+R/g; let f; while ((f = rf.exec(fontDict))) out[f[1]] = await fontMap(+f[2]);
+    return out;
+  };
+  const parts = []; const seen = new Set(); let budget = 400;
+  for (const [n, o] of objs) {
+    if (!/\/Type\s*\/Page\b/.test(o.dict) || budget-- <= 0) continue;
+    const fonts = await fontsIn(o.dict);
+    const cl = /\/Contents\s+(\[[^\]]*\]|\d+\s+0\s+R)/.exec(o.dict); if (!cl) continue;
+    const ids = (cl[1].match(/(\d+)\s+0\s+R/g) || []).map(x => parseInt(x, 10));
+    const page = [];
+    for (const id of ids) { seen.add(id); const src = await data(id); if (src) page.push(invContentText(src, fonts)); }
+    parts.push(page.join(' '));
+  }
+  if (!parts.length) {   // no page tree found: every stream with text operators, fonts by name across the file
+    const fonts = await fontsIn(raw.slice(0, 200000));
+    for (const [n, o] of objs) { if (seen.has(n) || o.body == null || budget-- <= 0) continue; if (/\/Subtype\s*\/Image|\/FontFile|\/ObjStm|\/XRef|\/ICCBased|\/Metadata|\/Length1/.test(o.dict)) continue; const src = await data(n); if (src && /\b(Tj|TJ)\b/.test(src)) parts.push(invContentText(src, fonts)); }
+  }
+  // The document's Title too (an Excel print carries the workbook's name, often with the month): invGuess reads a "Title:" line.
+  const ti = /\/Title\s*\(((?:\\.|[^\\)])*)\)/.exec(raw);
+  if (ti) { let t = ti[1].replace(/\\([()\\])/g, '$1'); if (t.charCodeAt(0) === 0xFE && t.charCodeAt(1) === 0xFF) { let u = ''; for (let k = 2; k + 1 < t.length; k += 2) u += String.fromCharCode((t.charCodeAt(k) << 8) | t.charCodeAt(k + 1)); t = u; } parts.unshift('Title: ' + t); }
+  return parts.join('\n');
 }
 // The text a content stream shows: literal and hex strings of Tj / TJ / ' / " operators, a space
-// between runs, a new line at each text move. Fonts with 2-byte glyph ids come out as noise, which
-// the patterns below ignore.
-function invContentText(src) {
-  let out = '', i = 0; const n = src.length;
+// between runs, a new line at each text move. `fonts` maps the resource name set by Tf to its CMap:
+// a Type0 font's strings are 2-byte codes looked up there; with no CMap, the glyph-id + 29 rule of a
+// standard TrueType font is tried; a simple font's bytes are taken as Latin-1.
+function invContentText(src, fonts) {
+  fonts = fonts || {};
+  let out = '', i = 0, lastName = null, cur = null; const n = src.length;
+  const emit = s => {
+    if (cur && cur.type0) {
+      let t = '';
+      for (let k = 0; k + 1 < s.length; k += 2) {
+        const code = (s.charCodeAt(k) << 8) | s.charCodeAt(k + 1);
+        if (cur.map) { const u = cur.map.get(code); if (u != null) t += u; }
+        else if (code >= 3 && code + 29 < 127) t += String.fromCharCode(code + 29);
+      }
+      out += t;
+    } else out += s;
+  };
   while (i < n) {
     const c = src[i];
     if (c === '(') {
@@ -12837,7 +12919,7 @@ function invContentText(src) {
         const ch = src[i];
         if (ch === '\\') {
           const nx = src[i + 1]; i += 2;
-          if (nx === 'n' || nx === 'r') s += ' '; else if (nx === 't') s += ' ';
+          if (nx === 'n' || nx === 'r' || nx === 't') s += cur && cur.type0 ? '\u0000' : ' ';
           else if (nx >= '0' && nx <= '7') { let oct = nx; while (oct.length < 3 && src[i] >= '0' && src[i] <= '7') oct += src[i++]; s += String.fromCharCode(parseInt(oct, 8)); }
           else if (nx === '\n' || nx === '\r') { /* line continuation */ } else s += nx;
           continue;
@@ -12845,21 +12927,23 @@ function invContentText(src) {
         if (ch === '(') depth++; else if (ch === ')') { depth--; if (!depth) { i++; break; } }
         s += ch; i++;
       }
-      out += s; continue;
+      emit(s); continue;
     }
     if (c === '<' && src[i + 1] !== '<') {
       const j = src.indexOf('>', i); if (j < 0) break;
       const hex = src.slice(i + 1, j).replace(/\s+/g, ''); i = j + 1;
-      if (hex.length % 2 === 0 && hex.length <= 2000 && /^[0-9a-f]*$/i.test(hex)) { let s = ''; for (let k = 0; k < hex.length; k += 2) s += String.fromCharCode(parseInt(hex.slice(k, k + 2), 16)); out += s; }
+      if (hex.length % 2 === 0 && hex.length <= 4000 && /^[0-9a-f]*$/i.test(hex)) { let s = ''; for (let k = 0; k < hex.length; k += 2) s += String.fromCharCode(parseInt(hex.slice(k, k + 2), 16)); emit(s); }
       continue;
     }
+    if (c === '/') { const mm = /^\/([^\s\/\[\]<>(){}]*)/.exec(src.slice(i, i + 80)); lastName = mm ? mm[1] : null; i += mm ? mm[0].length : 1; continue; }
     if (c === '-' || c === '.' || (c >= '0' && c <= '9')) {
       const mm = /^-?\d*\.?\d+/.exec(src.slice(i, i + 24));
       if (mm) { if (+mm[0] < -180) out += ' '; i += mm[0].length; continue; }
     }
     if (/[A-Za-z'"*]/.test(c)) {
       const mm = /^[A-Za-z'"*]+/.exec(src.slice(i, i + 12)); const op = mm[0]; i += op.length;
-      if (op === 'Tj' || op === 'TJ' || op === "'" || op === '"') out += ' ';
+      if (op === 'Tf') cur = lastName != null && fonts[lastName] ? fonts[lastName] : null;
+      else if (op === 'Tj' || op === 'TJ' || op === "'" || op === '"') out += ' ';
       else if (op === 'ET' || op === 'Td' || op === 'TD' || op === 'T*' || op === 'Tm') out += '\n';
       continue;
     }
@@ -12884,6 +12968,7 @@ function invGuess(name, text) {
   const REF = '((?:INV|IC|CN|CR)\\s?-?\\s?\\d{4,}|[A-Z]{2,4}\\d{4,})';   // a known prefix, or letters run straight into the digits (never "Date 2026")
   if ((m = new RegExp('^\\s*' + REF, 'i').exec(nm))) ref = m[1];
   if (!ref && (m = new RegExp('(?:tax\\s+invoice|invoice|credit\\s+note|cr\\.?\\s*note)\\s*(?:no\\.?|number|nr\\.?|#)?\\s*[:\\-]?\\s*' + REF, 'i').exec(t))) ref = m[1];
+  if (!ref && (m = new RegExp('(?:number|no\\.?|nr\\.?)\\s*[:\\-]?\\s*' + REF, 'i').exec(t))) ref = m[1];
   if (!ref && (m = /\b(INV\s?\d{4,}|IC\s?\d{5,})\b/i.exec(t))) ref = m[1];
   if (ref) ref = ref.replace(/[\s\-]/g, '').toUpperCase();
   let date = null, from = null;
@@ -12892,7 +12977,9 @@ function invGuess(name, text) {
   if (near) { date = invParseDate(near[1]); if (date) from = 'file'; }
   if (!date) { const any = new RegExp(DATE).exec(t); if (any) { date = invParseDate(any[1]); if (date) from = 'file'; } }
   let period = null;
-  if ((m = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*'?\s*(\d{4}|\d{2})\b/i.exec(nm))) {
+  const title = (/Title:\s*([^\n]*)/.exec(String(text || '')) || [])[1] || '';
+  const MON = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*'?\s*(\d{4}|\d{2})\b/i;
+  if ((m = MON.exec(nm)) || (m = MON.exec(title))) {
     let y = +m[2]; if (y < 100) y += 2000;
     period = y + '-' + String(INV_MONTHS.indexOf(m[1].toLowerCase().slice(0, 3)) + 1).padStart(2, '0');
   }
