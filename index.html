@@ -1029,7 +1029,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
     <button class="btn btn-primary" id="login-setpw-btn" style="display:none;width:100%;justify-content:center;padding:11px;" onclick="submitNewPassword()">Set Password</button>
     <div style="margin-top:8px;">
               <div class="env-label" style="font-size:13px;font-weight:800;letter-spacing:0.08em;color:var(--navy);"></div>
-              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.109 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
+              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.110 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
             </div>
     <!-- PWA install: hidden automatically when already running as the installed app -->
     <div id="pwa-install-wrap" style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px;">
@@ -1069,7 +1069,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
       </div>
       <div style="margin-top:8px;display:flex;flex-direction:column;gap:3px;align-items:flex-start;">
         <div class="env-label" style="font-size:10px;font-weight:800;letter-spacing:0.08em;color:rgba(255,255,255,0.7);"></div>
-        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.109 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
+        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.110 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
       </div>
     </div>
   </aside>
@@ -16739,6 +16739,27 @@ async function pgLedgerAfterIssue(row, ctx, q, between) {
   if (between) await between();   // what the user must be told before the stage question (a Word file that was not stored)
   await pgOfferStreamFromIssue(row, q);   // v7.10.101: the proposal feeds the pipeline
   await pgOfferStageMove(q);
+  await ctScopeSeedAfterIssue(row, q);   // v7.10.110: a secured deal's empty Posts / Support items tabs take this proposal's lines
+}
+// v7.10.110: issuing on a deal that is ALREADY secured (a contract taken on after the fact) fills the contract's own posts and
+// items from the issued pricing when the tabs are empty — the same seed securing runs, so Richard needs no Load button.
+async function ctScopeSeedAfterIssue(row, q) {
+  q = q || pbQ;
+  if (!q || !q.deal_id || !row || !ctDocPricing(row)) return;
+  try {
+    const open = !!(oppData && +oppData.id === +q.deal_id);
+    const deal = open ? oppData : (await apiGet('deals', 'id=eq.' + q.deal_id + '&select=id,stage_id,start_date'))[0];
+    if (!deal) return;
+    if (!allData['stages']) allData['stages'] = await apiGet('stages', 'select=*&order=sort_order.asc');
+    if (!allData['stage_categories']) { try { allData['stage_categories'] = await apiGet('stage_categories', 'select=*'); } catch (e) { allData['stage_categories'] = []; } }
+    if (!dealIsSecuredStage(deal.stage_id)) return;
+    const have = await api('contract_posts', 'GET', null, 'deal_id=eq.' + deal.id + '&select=id&limit=1', { silent: true });
+    const haveI = have.length ? [1] : await api('contract_items', 'GET', null, 'deal_id=eq.' + deal.id + '&select=id&limit=1', { silent: true });
+    if (have.length || haveI.length) return;
+    const n = await ctScopeSeed(deal.id, row, deal.start_date || String(row.issued_at || '').slice(0, 10) || null, currentUser && currentUser.personId);
+    if (n.posts || n.items) showStatus('The contract\'s Posts and Support items taken from ' + ctDocLabel(row) + ': ' + n.posts + ' post' + (n.posts === 1 ? '' : 's') + ', ' + n.items + ' item' + (n.items === 1 ? '' : 's') + '.');
+    if (open && _oppContract.dealId === +deal.id) await oppScopeReload();
+  } catch (e) { if (!ctIsMissingErr(e)) showStatus('Contract posts not loaded: ' + e.message, 'error'); }
 }
 // ── The proposal feeds the pipeline (v7.10.101, Richard 2026-12-20: "i created a proposal, why did it not populate my
 // pipeline?" → his pick: at Issue, Focus offers to write the deal's opportunity stream from the issued figures) ──────────
@@ -16757,12 +16778,19 @@ async function pgOfferStreamFromIssue(row, q) {
   if (!(monthly > 0) || !(months > 0)) return;
   try {
     const open = !!(oppData && +oppData.id === +q.deal_id);
-    if (open && oppRevLocked) return;
     const deal = open ? oppData : (await apiGet('deals', 'id=eq.' + q.deal_id + '&select=id,name,stage_id,start_date,order_date,margin_pct,service_sub_id'))[0];
     if (!deal) return;
     if (!allData['stages']) allData['stages'] = await apiGet('stages', 'select=*&order=sort_order.asc');
     if (!allData['stage_categories']) { try { allData['stage_categories'] = await apiGet('stage_categories', 'select=*'); } catch (e) { allData['stage_categories'] = []; } }
-    if (dealIsSecuredStage(deal.stage_id)) return;   // a secured forecast is locked (runSecuredProcess)
+    // v7.10.110: a secured deal's forecast is locked (runSecuredProcess) — unless it holds no figures at all, the case of a
+    // contract taken on after the fact (Richard 2026-12-28: pre-existing contracts re-proposed with a 1 July 2026 start):
+    // then the issued proposal may write it once. A secured stream with figures is never touched from here.
+    const secured = dealIsSecuredStage(deal.stage_id) || (open && oppRevLocked);
+    if (secured) {
+      const st = await apiGet('revenue_streams', 'deal_id=eq.' + deal.id + '&stream_type=eq.opportunity&select=id');
+      const ms = st[0] ? await apiGet('revenue_stream_months', 'stream_id=eq.' + st[0].id + '&select=opportunity_revenue,is_actual_revenue') : [];
+      if (ms.some(m => +m.opportunity_revenue > 0 || m.is_actual_revenue)) return;
+    }
     if (!allData['service_sub_all']) { try { allData['service_sub_all'] = await apiGet('service_sub', 'select=*&order=name.asc'); } catch (e) { allData['service_sub_all'] = []; } }
     if (!allData['quote_annual_escalations']) { try { allData['quote_annual_escalations'] = await apiGet('quote_annual_escalations', 'select=*&order=year'); } catch (e) { allData['quote_annual_escalations'] = []; } }
     const sub = (allData['service_sub_all'] || []).find(s => +s.id === +(deal.service_sub_id || q.service_sub_id)) || null;
@@ -16772,7 +16800,7 @@ async function pgOfferStreamFromIssue(row, q) {
     const qm = pbNum(q.margin_pct), dm = pbNum(deal.margin_pct);
     const margin = qm > 0 ? qm : (dm > 0 ? dm : rsgDefaultMargin(sub));
     const streams = await apiGet('revenue_streams', 'deal_id=eq.' + deal.id + '&stream_type=eq.opportunity&select=id,locked');
-    if (streams[0] && streams[0].locked) return;
+    if (streams[0] && streams[0].locked && !secured) return;   // v7.10.110: an empty secured stream may be written once (above)
     const existing = streams[0] ? await apiGet('revenue_stream_months', 'stream_id=eq.' + streams[0].id + '&select=id,month,opportunity_revenue,is_actual_revenue&order=month.asc') : [];
     if (existing.some(m => m.is_actual_revenue)) return;   // actuals recorded: never overwritten from a proposal
     const rows = rsgStreamMonths(monthly, months, startDate, esc, margin);
@@ -16794,7 +16822,7 @@ async function pgOfferStreamFromIssue(row, q) {
       confirmLabel: had.length ? 'Replace the stream' : 'Write the stream', cancelLabel: 'Leave it', danger: !!had.length });
     if (!ok) return;
     let sid = streams[0] ? streams[0].id : null;
-    if (!sid) { const made = await api('revenue_streams', 'POST', { deal_id: deal.id, stream_type: 'opportunity', locked: false }, 'select=id'); sid = made[0].id; }
+    if (!sid) { const made = await api('revenue_streams', 'POST', { deal_id: deal.id, stream_type: 'opportunity', locked: !!secured }, 'select=id'); sid = made[0].id; }   // v7.10.110: a secured deal's new stream is born locked
     if (existing.length) await api('revenue_stream_months', 'DELETE', null, 'stream_id=eq.' + sid);
     await api('revenue_stream_months', 'POST', rows.map(r => Object.assign({ stream_id: sid }, r)), '', { prefer: 'return=minimal' });
     if (dm == null || Math.abs(dm - margin) > 0.004) { try { await api('deals', 'PATCH', { margin_pct: margin }, 'id=eq.' + deal.id, { prefer: 'return=minimal' }); deal.margin_pct = margin; } catch (e) {} }
@@ -16821,6 +16849,10 @@ async function pgOfferStageMove(q) {
     const deal = dealRows[0]; if (!deal) return;
     const cur = stages.find(s => +s.id === +deal.stage_id);
     if (!cur || +cur.sort_order >= +proposal.sort_order) return;   // never backwards, never a no-op
+    // v7.10.110: never on a secured deal (Secured sorts BELOW Proposal, so the check above let it through — Welgedacht
+    // 2026-12-28 went Secured → Proposal → auto-suspended), nor on a suspended, lost or fulfilment stage.
+    if (!allData['stage_categories']) { try { allData['stage_categories'] = await apiGet('stage_categories', 'select=*'); } catch (e) { allData['stage_categories'] = []; } }
+    if (dealIsSecuredStage(deal.stage_id) || !_stageIsOpen(deal.stage_id)) return;
     const ok = await confirmDialog({ title: 'Move to Proposal stage?', message: 'The deal is at ' + pbEsc(cur.name) + '. Move it to Proposal now that ' + 'a proposal is out?', confirmLabel: 'Move to Proposal' });
     if (!ok) return;
     await api('deals', 'PATCH', { stage_id: proposal.id }, 'id=eq.' + q.deal_id, { prefer: 'return=minimal' });
