@@ -689,6 +689,8 @@ td.rev-act .rev-input:disabled { color:var(--green); cursor:default; }
 td.rev-act-future { background:#F8F9FB; }
 tr.rev-act-row td { border-top:2px solid #D7DCE3; }
 .rev-due-note { font-size:9px; font-weight:600; color:#92400E; white-space:nowrap; }
+tr.rev-single-row td.rev-calc { text-align:right; font-size:12px; color:var(--text); padding:4px 6px; }   /* v7.10.117 */
+tr.rev-single-row td.rev-this { background:#F6F2EA; font-weight:700; }
 .rev-fy-tab.rev-fy-past { opacity:0.6; }
 /* ─── Proposal Generator (v7.9.41): tab layout, section list, in-app preview ─ */
 .pg-wrap { display:flex; gap:18px; align-items:flex-start; }
@@ -1047,7 +1049,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
     <button class="btn btn-primary" id="login-setpw-btn" style="display:none;width:100%;justify-content:center;padding:11px;" onclick="submitNewPassword()">Set Password</button>
     <div style="margin-top:8px;">
               <div class="env-label" style="font-size:13px;font-weight:800;letter-spacing:0.08em;color:var(--navy);"></div>
-              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.116 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
+              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.117 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
             </div>
     <!-- PWA install: hidden automatically when already running as the installed app -->
     <div id="pwa-install-wrap" style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px;">
@@ -1087,7 +1089,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
       </div>
       <div style="margin-top:8px;display:flex;flex-direction:column;gap:3px;align-items:flex-start;">
         <div class="env-label" style="font-size:10px;font-weight:800;letter-spacing:0.08em;color:rgba(255,255,255,0.7);"></div>
-        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.116 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
+        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.117 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
       </div>
     </div>
   </aside>
@@ -1498,15 +1500,15 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
       <div class="rev-fy-tabs" id="rev-fy-tabs"></div>
       <div id="rev-fy-contents"></div>
       <div class="rev-totals" id="rev-totals">
-        <div class="rev-total-item">
-          <div class="rev-total-label">Total Contract Value</div>
+        <div class="rev-total-item" id="rev-tcv-item">
+          <div class="rev-total-label" id="rev-tcv-label">Total Contract Value</div>
           <div class="rev-total-value highlight" id="rev-tcv">R 0</div>
         </div>
-        <div class="rev-total-item">
+        <div class="rev-total-item" id="rev-margin-item">
           <div class="rev-total-label">Total Margin</div>
           <div class="rev-total-value" id="rev-total-margin">R 0</div>
         </div>
-        <div class="rev-total-item">
+        <div class="rev-total-item" id="rev-weighted-item">
           <div class="rev-total-label">Weighted Value</div>
           <div class="rev-total-value" id="rev-weighted">R 0</div>
         </div>
@@ -24887,6 +24889,17 @@ function buildRevGrid() {
   const lockBanner = oppRevLocked
     ? `<div style="margin:0 0 10px;padding:8px 12px;background:#EEF2F7;border-left:3px solid var(--navy);border-radius:6px;font-size:12px;color:var(--text2);">🔒 This deal is secured — the contracted forecast is locked. Changing it requires a senior-approved re-forecast (coming soon).</div>`
     : '';
+  // v7.10.117 (Richard 2026-12-29 14:09 SAST, the contract's revenue stream under operations: "Only a single revenue stream
+  // without a margin stream, and the revenue stream in the future will be the weighted revenue stream, and the revenue
+  // stream in the past will be the actual revenue stream, nothing else"): a secured contract viewed outside Deal
+  // Administration draws ONE row — past months the invoiced actual (typed here by whoever holds the actuals right, "not
+  // invoiced" when there is a forecast and nothing typed), the running month and later the weighted forecast (100% on a
+  // secured deal). No Margin row, no forecast beside an actual; the bottom shows one total. Deal Administration and open
+  // deals keep the full grid. The pipeline still shows what a past month expected (v7.10.112).
+  _revSingle = !!oppRevLocked;
+  if (_revSingle) { revGridSingle(contentsEl, oppFYs, activeFY, thisMonth); return; }
+  document.getElementById('rev-margin-item').style.display = ''; document.getElementById('rev-weighted-item').style.display = '';
+  document.getElementById('rev-tcv-label').textContent = 'Total Contract Value';
 
   contentsEl.innerHTML = lockBanner + oppFYs.map((fy, i) => {
     const months = getFYMonths(fy);
@@ -24964,6 +24977,42 @@ function buildRevGrid() {
   _bugFabAvoidRevGrid();   // the grid just (re)rendered — re-park the bug FAB above it
 }
 
+let _revSingle = false;   // v7.10.117: the open grid is the contract's single-row view
+function revGridSingle(contentsEl, fys, activeFY, thisMonth) {
+  const canAct = oppActualsCan();
+  const prob = Math.max(0, Math.min(100, +(document.getElementById('opp-probability')?.value || 100) || 100));
+  const weightedOf = m => Math.round((+oppMonths[m]?.revenue || 0) * prob / 100);
+  const monthVal = m => { const c = oppMonths[m] || {}; return m < thisMonth ? (c.actual != null ? +c.actual : 0) : weightedOf(m); };
+  const note = `<div style="margin:0 0 10px;padding:8px 12px;background:#EEF2F7;border-left:3px solid var(--navy);border-radius:6px;font-size:12px;color:var(--text2);">Past months show what was <b>invoiced</b> (ex VAT${canAct ? ' — type the amount, it saves as you leave the cell' : ''}); the current month and later show the contracted forecast${prob < 100 ? ' weighted at ' + prob + '%' : ''}. A past month with nothing invoiced counts 0 in the Revenue Pipeline.</div>`;
+  contentsEl.innerHTML = note + fys.map(fy => {
+    const months = getFYMonths(fy);
+    const heads = months.map(m => `<th>${new Date(m + '-01').toLocaleDateString('en-ZA', { month: 'short' })}</th>`).join('');
+    const cells = months.map(m => {
+      const c = oppMonths[m] || {};
+      if (m < thisMonth) {
+        const has = c.actual != null, due = +c.revenue > 0 && !has;
+        const title = has ? 'Invoiced ' + formatRev(+c.actual) : due ? 'Not invoiced yet — forecast was ' + formatRev(+c.revenue) : 'No forecast and nothing invoiced';
+        return `<td class="rev-act${due ? ' rev-due' : ''}${has ? ' rev-has-act' : ''}" title="${escAttr(title)}"><input class="rev-input rev-actual" type="text" inputmode="numeric" id="rev-a-${m}" value="${has ? Math.round(+c.actual).toLocaleString('en-US') : ''}" placeholder="${due ? 'not invoiced' : (canAct ? '0' : '')}"${canAct ? '' : ' disabled'} onfocus="onRevFocus('${m}', 'a')" onblur="onActualBlur('${m}')" onkeydown="if(event.key==='Enter'){this.blur();}"></td>`;
+      }
+      const v = weightedOf(m);
+      return `<td class="rev-calc${m === thisMonth ? ' rev-this' : ''}" id="rev-w-${m}" title="${m === thisMonth ? 'This month — ' : ''}forecast ${formatRev(+c.revenue || 0)}${prob < 100 ? ' × ' + prob + '%' : ''}">${v ? Math.round(v).toLocaleString('en-US') : ''}</td>`;
+    }).join('');
+    const yr = months.reduce((t, m) => t + monthVal(m), 0);
+    const due = months.reduce((t, m) => t + ((m < thisMonth && oppMonths[m]?.actual == null) ? (+oppMonths[m]?.revenue || 0) : 0), 0);
+    return `<div class="rev-fy-content ${fy === activeFY ? 'active' : ''}" id="rev-fy-${fy}">
+      <table class="rev-table"><thead><tr><th class="row-label">Month</th>${heads}<th>Total</th></tr></thead>
+      <tbody><tr class="rev-single-row"><td class="row-label">Revenue</td>${cells}<td class="total-col" id="rev-yr-rev-${fy}" title="${escAttr('Invoiced to date + forecast to come' + (due ? ' · ' + formatRev(due) + ' not invoiced' : ''))}">${formatRev(yr)}${due ? `<div class="rev-due-note">${formatRev(due)} not invoiced</div>` : ''}</td></tr></tbody></table></div>`;
+  }).join('');
+  const all = fys.flatMap(fy => getFYMonths(fy));
+  const total = all.reduce((t, m) => t + monthVal(m), 0);
+  const inv = all.reduce((t, m) => t + (m < thisMonth && oppMonths[m]?.actual != null ? +oppMonths[m].actual : 0), 0);
+  document.getElementById('rev-tcv-label').textContent = 'Revenue · invoiced R ' + (inv ? formatRev(inv) : '0') + ' + to come';
+  document.getElementById('rev-tcv').textContent = 'R ' + formatRev(total);
+  document.getElementById('rev-margin-item').style.display = 'none';
+  document.getElementById('rev-weighted-item').style.display = 'none';
+  _bugFabAvoidRevGrid();
+}
+
 function switchFYTab(fy, btn) {
   document.querySelectorAll('.rev-fy-tab').forEach(t => t.classList.remove('active'));
   document.querySelectorAll('.rev-fy-content').forEach(t => t.classList.remove('active'));
@@ -24998,7 +25047,11 @@ function onRevFocus(month, kind) {
 // ── Actuals (v7.10.112) ──────────────────────────────────────────────────────
 // Who may type an actual: Deal Administration, the actuals delivery area (the delivery owner holds
 // every area; a delegate the ones given), or an administer_deals holder. The sales owner may not.
+// v7.10.117: typing actuals into the grid is TEMPORARY, for testing (Richard 2026-12-29 14:11 SAST: "it will be either
+// imported or entered under a separate heading") — REV_ACTUALS_TYPED false makes every Invoiced cell read-only at once.
+const REV_ACTUALS_TYPED = true;
 function oppActualsCan() {
+  if (!REV_ACTUALS_TYPED) return false;
   if (!oppData || !oppData.id) return false;
   if (dealAdminMode || (typeof can === 'function' && can('administer_deals'))) return true;
   return typeof deliveryCan === 'function' && deliveryCan('actuals');
@@ -25052,6 +25105,7 @@ function onRevBlur(month) {
 }
 
 function recalcGrid() {
+  if (_revSingle) { buildRevGrid(); return; }   // v7.10.117: the contract's single row is redrawn whole
   // v7.9.47: the margin row always names the % it is computed at
   const pctNow = oppMarginPct();
   document.querySelectorAll('.rev-margin-pct').forEach(el => { el.textContent = '(' + pctNow + '%)'; });
@@ -25074,6 +25128,7 @@ function recalcGrid() {
 }
 
 function updateRevTotals() {
+  if (_revSingle) return;   // v7.10.117: revGridSingle writes its own total
   const allMonths = oppFYs.flatMap(fy => getFYMonths(fy));
   const tcv = allMonths.reduce((s,m) => s + (+oppMonths[m]?.revenue||0), 0);
   const totalMargin = allMonths.reduce((s,m) => s + calcMargin(m), 0);
