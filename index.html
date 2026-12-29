@@ -8424,6 +8424,7 @@ async function openOpportunity(id, adminMode = false) {
     oppIntegrityRefresh(secured);  // v7.10.53: the header's Integrity block
     oppApplyWording(secured);      // v7.10.54: a secured deal is a contract or a project on every label
     renderCollaborators();          // v7.10.51: the delegation chips and buttons depend on the level
+    oppFilesCollapseAll();   // v7.10.127: every folder starts closed
     oppFilesLoad();   // background: fills the Files tab and its count
     oppContractRefresh(secured);   // v7.10.106: the Contract tab (background), and a secured deal opens on it
     if (secured) switchOppTab('contract', document.getElementById('opp-tab-btn-contract'));
@@ -9801,11 +9802,13 @@ function populateOppSites() {
 }
 
 function switchOppTab(tab, btn) {
+  const filesWasOpen = !!document.querySelector('#opp-tab-files.active');
   document.querySelectorAll('.opp-tab').forEach(t => t.classList.remove('active'));
   document.querySelectorAll('.opp-tab-content').forEach(t => t.classList.remove('active'));
   if (btn) btn.classList.add('active');
   const el = document.getElementById('opp-tab-' + tab);
   if (el) el.classList.add('active');
+  if (tab === 'files' && !filesWasOpen) { oppFilesCollapseAll(); oppFilesRender(); }   // v7.10.127: each visit to Files starts with every folder closed
 }
 
 // ── Project planning, phase 1 (v7.10.32) ─────────────────────────────────────
@@ -12865,15 +12868,21 @@ function _slPaint() {
 //    user opens it. Older issued releases are listed there read-only (nothing is copied); older
 //    attached files are MOVED there (folder_id) by `oppFilesArchive`, which runs after every load of
 //    the tab for a user who may upload — so a new upload, a new Issue, or simply opening the tab
-//    files the previous ones. A file that becomes the newest again is moved back to the top — unless
-//    someone moved it by hand (attachments.hand_filed, v7.10.126): then it stays where it was put;
+//    files the previous ones. Filing is ONE-WAY (v7.10.127): a file in Older never comes back up by
+//    itself, and a file someone moved by hand (attachments.hand_filed, v7.10.126) is never moved by
+//    Focus at all — it stays where it was put. (v7.10.126 pulled "the next newest" up when a file left
+//    the folder; Richard saw his two Addendum files swap and read it as a copy.)
+//  · v7.10.127 (Richard: "lets always start files with all folders collapsed"): every folder starts
+//    closed each time a deal's Files tab is opened; what the user opens stays open while they work
+//    here (a move or upload re-draws the list but keeps it), and the folder a file lands in opens;
 //  · every main folder now offers "+ Folder" (allows_custom on all of them by the SQL; an admin may
 //    untick one) — still one sub level, a deal's own folders under a main folder.
 // Without the SQL (columns absent) nothing is archived and the tab behaves as before.
 const FILE_MAX_BYTES = 50 * 1024 * 1024, FILE_WARN_BYTES = 10 * 1024 * 1024;
 let oppFiles = [], _oppFilesDealId = null, oppFilesLevel = 'view', oppFilesMissing = false;
 let _oppFolders = [], _oppProposalDocs = [], _oppFilesPending = [], _oppFilesBusy = false;
-const _oppFolderClosed = new Set();   // folder ids the user collapsed (kept across deals in the session)
+const _oppFolderOpen = new Set();     // v7.10.127: folder ids the user opened in this visit to the Files tab (all start closed)
+function oppFilesCollapseAll() { _oppFolderOpen.clear(); _oppOlderOpen.clear(); }
 let _oppFileMoving = null;            // attachment id whose Move select is open
 const _oppOlderOpen = new Set();      // v7.10.124: archive ("Older") folders the user opened (closed by default)
 let _oppArchiveDone = null;           // v7.10.124: deal id whose archive pass ran for this load
@@ -12973,16 +12982,19 @@ function _oppArchivePlan(main) {
   // v7.10.126 (Richard: "moving addendum under proposal files doesn't work"): a file someone moved by hand
   // (hand_filed) stays where they put it — it is drawn where it sits and the archive pass leaves it alone.
   // It still counts towards "the newest" / "the latest month", so nothing else is pulled up in its place.
-  const inArchive = x => !!archive && +x.folder_id === +archive.id;
+  // v7.10.127: filing is one-way. The cut (newest N / latest month) is taken over the whole series so a
+  // hand-filed row still counts, but only a file sitting in the MAIN folder can be at the top; anything
+  // already in Older stays there. A main-folder file outside the cut goes down unless hand-filed.
+  const inMain = x => +x.folder_id === +main.id;
   const docs = main.auto_source === 'Proposals' ? _oppProposalDocs.slice().sort((a, b) => t(b.issued_at) - t(a.issued_at) || (+b.id - +a.id)) : [];
-  const [autoTop, autoOld] = split(here, fd);
-  const topFiles = autoTop.filter(x => !(x.hand_filed && inArchive(x))).concat(autoOld.filter(x => x.hand_filed && !inArchive(x)));
-  const olderFiles = autoOld.filter(x => !(x.hand_filed && !inArchive(x))).concat(autoTop.filter(x => x.hand_filed && inArchive(x)));
+  const [cutTop] = split(here, fd);
+  const topFiles = here.filter(x => inMain(x) && (x.hand_filed || cutTop.includes(x)));
+  const olderFiles = here.filter(x => !topFiles.includes(x));
   const [topDocs, olderDocs] = split(docs, d => d.issued_at);
   return { on: true, keep, byMonth, archive, topFiles, olderFiles, topDocs, olderDocs };
 }
 // Move the older attached files of every archiving folder into this deal's Older sub-folder (made
-// on first need), and a file that is newest again back to the top. Once per load, uploaders only;
+// on first need). One-way (v7.10.127): nothing is ever moved back up. Once per load, uploaders only;
 // a database without the columns never gets here (archive_older is undefined → plan.on false).
 async function oppFilesArchive() {
   if (!oppData || !oppData.id || _oppFilesDealId !== +oppData.id || !_oppFilesCanUpload()) return false;
@@ -12992,9 +13004,8 @@ async function oppFilesArchive() {
   let moved = 0;
   for (const main of _oppFolders.filter(f => f.deal_id == null && f.parent_id == null && f.archive_older)) {
     const plan = _oppArchivePlan(main);
-    const down = plan.olderFiles.filter(x => !x.hand_filed && (!plan.archive || +x.folder_id !== +plan.archive.id));
-    const up = plan.archive ? plan.topFiles.filter(x => !x.hand_filed && +x.folder_id === +plan.archive.id) : [];
-    if (!down.length && !up.length) continue;
+    const down = plan.olderFiles.filter(x => !x.hand_filed && +x.folder_id === +main.id);
+    if (!down.length) continue;
     try {
       let archive = plan.archive;
       if (down.length && !archive) {
@@ -13005,10 +13016,6 @@ async function oppFilesArchive() {
       if (down.length) {
         await api('attachments', 'PATCH', { folder_id: +archive.id }, 'deal_id=eq.' + dealId + '&id=in.(' + down.map(x => +x.id).join(',') + ')');
         down.forEach(x => { x.folder_id = +archive.id; }); moved += down.length;
-      }
-      if (up.length) {
-        await api('attachments', 'PATCH', { folder_id: +main.id }, 'deal_id=eq.' + dealId + '&id=in.(' + up.map(x => +x.id).join(',') + ')');
-        up.forEach(x => { x.folder_id = +main.id; }); moved += up.length;
       }
     } catch (e) { console.warn('[files] archive pass', e); }
   }
@@ -13067,7 +13074,7 @@ function oppFilesRender() {
   };
   const countIn = f => oppFiles.filter(x => +x.folder_id === +f.id).length + (f.auto_source === 'Proposals' ? _oppProposalDocs.length : 0);
   const folderBar = (f, depth, count) => {
-    const closed = _oppFolderClosed.has(+f.id);
+    const closed = !_oppFolderOpen.has(+f.id);
     const own = f.deal_id != null;
     const pad = depth ? 34 : 10;
     const dropAttrs = canUp ? `ondragover="event.preventDefault(); this.style.outline='2px dashed #C3B091';" ondragleave="this.style.outline='';" ondrop="event.preventDefault(); this.style.outline=''; oppFilesPicked(event.dataTransfer.files, ${+f.id});"` : '';
@@ -13103,12 +13110,12 @@ function oppFilesRender() {
   tree.forEach(n => {
     const kidsCount = n.kids.reduce((t, k) => t + countIn(k), 0);
     html += folderBar(n.f, 0, countIn(n.f) + kidsCount);
-    if (_oppFolderClosed.has(+n.f.id)) return;
+    if (!_oppFolderOpen.has(+n.f.id)) return;
     const plan = _oppArchivePlan(n.f);
     if (plan.on) {
       // the newest at the top; everything earlier under Older (the real Older row is drawn here, not with the kids)
       html += autoRows(n.f, 34, plan.topDocs);
-      html += plan.topFiles.map(x => fileRow(x, 34)).join('');   // wherever the row sits until the archive pass has run
+      html += plan.topFiles.map(x => fileRow(x, 34)).join('');
       const olderFiles = plan.olderFiles;
       const olderCount = plan.olderDocs.length + plan.olderFiles.length;
       if (olderCount) {
@@ -13123,7 +13130,7 @@ function oppFilesRender() {
     n.kids.forEach(k => {
       if (plan.on && plan.archive && +k.id === +plan.archive.id) return;   // drawn above as Older
       html += folderBar(k, 1, countIn(k));
-      if (_oppFolderClosed.has(+k.id)) return;
+      if (!_oppFolderOpen.has(+k.id)) return;
       html += autoRows(k, 58) + oppFiles.filter(x => +x.folder_id === +k.id).map(x => fileRow(x, 58)).join('');
       if (!countIn(k) && !k.auto_source) html += `<div style="padding:5px 10px 5px 58px;font-size:12px;color:var(--text3);border-bottom:1px solid var(--border);">Empty</div>`;
     });
@@ -13140,8 +13147,14 @@ function oppFilesRender() {
     + (html ? `<div style="border:1px solid var(--border);border-radius:8px;overflow:hidden;">${html}</div>` : msg('No folders are set up — Admin → File Folders.'));
   _oppFilesQueueRender();
 }
+// v7.10.127: open whatever hides a folder — the folder itself, its parent, and the Older bar if it is one.
+function _oppFilesReveal(folderId) {
+  const f = _oppFolders.find(k => +k.id === +folderId); if (!f) return;
+  if (f.parent_id != null) _oppFolderOpen.add(+f.parent_id);
+  if (f.is_archive) _oppOlderOpen.add(String(+f.id)); else _oppFolderOpen.add(+f.id);
+}
 function oppFolderToggle(id) {
-  if (_oppFolderClosed.has(+id)) _oppFolderClosed.delete(+id); else _oppFolderClosed.add(+id);
+  if (_oppFolderOpen.has(+id)) _oppFolderOpen.delete(+id); else _oppFolderOpen.add(+id);
   oppFilesRender();
 }
 // A deal's own folder, only under a main folder that allows it.
@@ -13155,7 +13168,7 @@ async function oppFolderAdd(parentId) {
   try {
     const rows = await api('attachment_folders', 'POST', { name, parent_id: +parentId, deal_id: +oppData.id, created_by: (currentUser && currentUser.personId) || null, sort_order: 0 });
     if (rows && rows[0]) _oppFolders.push(rows[0]);
-    _oppFolderClosed.delete(+parentId);
+    _oppFolderOpen.add(+parentId);
     oppFilesRender();
   } catch (e) { showStatus('Could not add the folder: ' + e.message, 'error'); }
 }
@@ -13177,6 +13190,7 @@ async function oppFileMove(id, folderId) {
     catch (e) { if (!/hand_filed|PGRST204|42703/.test(String(e.message))) throw e; await api('attachments', 'PATCH', { folder_id: +folderId }, 'id=eq.' + (+id)); }
     const x = oppFiles.find(r => +r.id === +id); if (x) { x.folder_id = +folderId; x.hand_filed = true; }
     _oppFileMoving = null;
+    _oppFilesReveal(+folderId);   // v7.10.127: the folder it landed in opens
     oppFilesRender();
   } catch (e) { showStatus('Could not move: ' + e.message, 'error'); }
 }
@@ -13251,10 +13265,11 @@ async function oppFilesUpload() {
   if (_oppFilesPending.some(p => _invFolderIs(p.folder_id) && !(p.inv && p.inv.ref && p.inv.date))) { showStatus('Every invoice needs its invoice number and date', 'error'); return; }
   const dealId = +oppData.id;
   _oppFilesBusy = true; _oppFilesQueueRender();
-  let done = 0;
+  let done = 0; const landed = new Set();   // v7.10.127: the folders the files went into open afterwards
   try {
     while (_oppFilesPending.length) {
       const p = _oppFilesPending[0];
+      landed.add(+p.folder_id);
       p.pct = 0; _oppFilesQueueRender();
       const signed = await _filesSignUpload(dealId, p.file);
       if (MOCK) _mockFileBlobs.set(signed.path, p.file);
@@ -13283,6 +13298,7 @@ async function oppFilesUpload() {
     _oppFilesBusy = false;
   }
   const keep = _oppFilesPending;
+  landed.forEach(fid => _oppFilesReveal(fid));   // v7.10.127
   if (oppData && +oppData.id === dealId) { await oppFilesLoad(); _oppFilesPending = keep; _oppFilesQueueRender(); }
 }
 async function oppFileDownload(id) {
