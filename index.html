@@ -1047,7 +1047,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
     <button class="btn btn-primary" id="login-setpw-btn" style="display:none;width:100%;justify-content:center;padding:11px;" onclick="submitNewPassword()">Set Password</button>
     <div style="margin-top:8px;">
               <div class="env-label" style="font-size:13px;font-weight:800;letter-spacing:0.08em;color:var(--navy);"></div>
-              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.115 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
+              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.116 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
             </div>
     <!-- PWA install: hidden automatically when already running as the installed app -->
     <div id="pwa-install-wrap" style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px;">
@@ -1087,7 +1087,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
       </div>
       <div style="margin-top:8px;display:flex;flex-direction:column;gap:3px;align-items:flex-start;">
         <div class="env-label" style="font-size:10px;font-weight:800;letter-spacing:0.08em;color:rgba(255,255,255,0.7);"></div>
-        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.115 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
+        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.116 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
       </div>
     </div>
   </aside>
@@ -4498,6 +4498,34 @@ function deviceToggle() {
 let _deviceResizeT = null;
 window.addEventListener('resize', () => { clearTimeout(_deviceResizeT); _deviceResizeT = setTimeout(deviceApply, 150); });
 document.addEventListener('DOMContentLoaded', deviceApply);
+// v7.10.116 — PASSWORD MANAGERS STAY OFF THE WORKING FIELDS (Richard 2026-12-29: "lastpass keeps interfering"):
+// LastPass (and 1Password / Bitwarden / Dashlane) read every text box as a possible login and lay their icon over it —
+// on the revenue grid the icon covered the month figures. Every input / textarea / select outside the sign-in card
+// and the password boxes carries the managers' opt-out attributes, set once on load and again for anything rendered
+// later (a MutationObserver on the body), so a page drawn by innerHTML needs nothing of its own.
+const _AF_KEEP = /^(current-password|new-password|username|one-time-code)$/;
+function autofillGuardOne(el) {
+  if (el.dataset.lpignore) return;
+  if (el.type === 'password' || el.type === 'hidden') return;
+  if (_AF_KEEP.test(el.getAttribute('autocomplete') || '')) return;
+  if (el.closest('#login-screen')) return;
+  el.setAttribute('data-lpignore', 'true');
+  el.setAttribute('data-1p-ignore', '');
+  el.setAttribute('data-bwignore', '');
+  el.setAttribute('data-form-type', 'other');
+  if (!el.hasAttribute('autocomplete')) el.setAttribute('autocomplete', 'off');
+}
+function autofillGuard(root) {
+  if (!root || root.nodeType !== 1) return;
+  if (root.matches('input,textarea,select')) autofillGuardOne(root);
+  root.querySelectorAll('input,textarea,select').forEach(autofillGuardOne);
+}
+function autofillGuardInit() {
+  autofillGuard(document.body);
+  new MutationObserver(muts => { for (const m of muts) for (const n of m.addedNodes) autofillGuard(n); })
+    .observe(document.body, { childList: true, subtree: true });
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', autofillGuardInit); else autofillGuardInit();
 function navDrawerClose() { document.body.classList.remove('nav-open'); }
 // The sidebar for a page: on a phone it is always the drawer (closed) behind ☰; on a PC the three wide
 // pages hide it and show ☰, every other page shows it (the pre-v7.10.49 rule).
