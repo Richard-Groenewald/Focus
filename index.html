@@ -486,6 +486,13 @@ body.net-busy #busy-cursor,body.click-busy #busy-cursor{opacity:1;animation:busy
 .rpp-drill .dd-note{padding:10px 14px; font-size:11px; color:var(--text3);}
 #rpp-root .rpp-flag{display:inline-block; margin-left:5px; padding:0 5px; border-radius:8px; font-size:9px; font-weight:700; background:#FEF3C7; color:#92400E; white-space:nowrap; vertical-align:middle; text-transform:none; letter-spacing:0;}
 #rpp-root td.noact{background:#FEF3C7; color:#92400E;}
+#rpp-root td.due{background:#FEF3C7; color:#92400E; font-weight:600;}   /* v7.10.112: a past month with nothing invoiced, counted as 0 */
+#rpp-root .due-chip{display:block; font-size:9px; font-weight:600; color:#B45309; line-height:1.1; white-space:nowrap;}
+#rpp-root td.has-due{box-shadow:inset 0 -2px 0 #F59E0B;}
+#rpp-root .tot.due .v{color:#FCD34D;}
+#rpp-root .tot.due .k{color:#FCD34D; opacity:0.85;}
+.rpp-drill td.due{color:#92400E; font-weight:700;}
+.rpp-drill .dd-due{font-size:11px; color:#B45309; font-weight:600;}
 #rpp-root #rpp-truststrip{display:flex; gap:6px; align-items:center; flex-wrap:wrap; background:#FFFBEB; border:1px solid #FDE68A; border-radius:8px; padding:6px 12px; margin:-4px 0 12px;}
 #rpp-root #rpp-truststrip .tlbl{font-size:11px; font-weight:700; color:#92400E; margin-right:6px;}
 #rpp-root .tchip{display:inline-block; padding:2px 8px; border-radius:10px; font-size:11px; font-weight:600; background:#fff; border:1px solid #FDE68A; color:#92400E; opacity:0.55;}
@@ -671,6 +678,17 @@ button.pp-pred-btn { text-align:left; cursor:pointer; white-space:nowrap; overfl
 /* v7.9.48: past months on the revenue grid are read-only and greyed */
 td.rev-past { background:#EEF0F3; }
 .rev-input.rev-past { background:#EEF0F3; color:#8A94A3; cursor:not-allowed; }
+/* v7.10.112: the Invoiced (actual) row and the not-invoiced marks */
+td.rev-due { background:#FEF3C7 !important; }
+.rev-input.rev-past { background:transparent; }
+td.rev-due .rev-input { color:#92400E; text-decoration:line-through; text-decoration-color:#B45309; text-decoration-thickness:1px; }
+td.rev-act .rev-input { color:var(--green); font-weight:700; }
+td.rev-act.rev-due .rev-input { text-decoration:none; }
+td.rev-act .rev-input::placeholder { color:#B45309; font-weight:600; font-size:10px; }
+td.rev-act .rev-input:disabled { color:var(--green); cursor:default; }
+td.rev-act-future { background:#F8F9FB; }
+tr.rev-act-row td { border-top:2px solid #D7DCE3; }
+.rev-due-note { font-size:9px; font-weight:600; color:#92400E; white-space:nowrap; }
 .rev-fy-tab.rev-fy-past { opacity:0.6; }
 /* ─── Proposal Generator (v7.9.41): tab layout, section list, in-app preview ─ */
 .pg-wrap { display:flex; gap:18px; align-items:flex-start; }
@@ -1029,7 +1047,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
     <button class="btn btn-primary" id="login-setpw-btn" style="display:none;width:100%;justify-content:center;padding:11px;" onclick="submitNewPassword()">Set Password</button>
     <div style="margin-top:8px;">
               <div class="env-label" style="font-size:13px;font-weight:800;letter-spacing:0.08em;color:var(--navy);"></div>
-              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.111 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
+              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.112 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
             </div>
     <!-- PWA install: hidden automatically when already running as the installed app -->
     <div id="pwa-install-wrap" style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px;">
@@ -1069,7 +1087,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
       </div>
       <div style="margin-top:8px;display:flex;flex-direction:column;gap:3px;align-items:flex-start;">
         <div class="env-label" style="font-size:10px;font-weight:800;letter-spacing:0.08em;color:rgba(255,255,255,0.7);"></div>
-        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.111 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
+        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.112 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
       </div>
     </div>
   </aside>
@@ -6686,7 +6704,8 @@ function toggleSection(id, btn) {
 
 // ── Opportunity Form ──────────────────────────────────────
 let oppData = {}; // current opportunity being edited
-let oppMonths = {}; // {YYYY-MM: {revenue, margin}}
+let oppMonths = {}; // {YYYY-MM: {revenue, margin, actual, isActual}}
+let oppStream = null; // v7.10.112: the open deal's picked revenue_streams row ({id, stream_type, locked, months}) — revStreamPick
 let oppFYs = []; // financial years shown
 let oppRevLocked = false; // contracted-forecast lock: true once a deal is secured
                           // (re-forecast is a future senior-approved action)
@@ -7826,12 +7845,17 @@ async function ctStreamFollow(v) {
   const effYM = String(v.effective_date || '').slice(0, 7); if (!effYM) return;
   let sid, months;
   try {
-    const streams = await api('revenue_streams', 'GET', null, 'deal_id=eq.' + oppData.id + '&stream_type=eq.opportunity&select=id', { silent: true });
-    sid = streams[0] && streams[0].id; if (!sid) return;
-    months = await api('revenue_stream_months', 'GET', null, 'stream_id=eq.' + sid + '&select=*&order=month.asc', { silent: true });
+    // v7.10.112: the stream the deal and the pipeline read (revStreamPick) — an imported contract's months are on its fulfilment stream
+    const streams = await api('revenue_streams', 'GET', null, 'deal_id=eq.' + oppData.id + '&select=id,stream_type,locked&order=id.asc', { silent: true });
+    if (!streams.length) return;
+    const all = await api('revenue_stream_months', 'GET', null, 'stream_id=in.(' + streams.map(x => +x.id).join(',') + ')&select=*&order=month.asc', { silent: true });
+    streams.forEach(x => { x.months = all.filter(m => +m.stream_id === +x.id); });
+    const picked = revStreamPick(streams); sid = picked && picked.id; if (!sid) return;
+    months = picked.months;
   } catch (e) { return; }
   const from = months.filter(m => m.month >= effYM);
   if (!from.length) { showStatus('The revenue stream ends before ' + v.effective_date + '; nothing to revise.', 'error'); return; }
+  from.forEach(m => { if (m.opportunity_revenue == null && m.secured_revenue != null) { m.opportunity_revenue = m.secured_revenue; m.opportunity_margin = m.secured_margin; } });   // v7.10.112: a fulfilment row's figure
   const base = from[0], oldBase = +base.opportunity_revenue || 0;
   const newMonthly = after != null ? after : Math.round((oldBase + change) * 100) / 100;
   if (Math.abs(newMonthly - oldBase) < 0.5) return;
@@ -7850,11 +7874,11 @@ async function ctStreamFollow(v) {
       const oldRev = +m.opportunity_revenue || 0;
       const rev = factor ? Math.round(oldRev * factor) : Math.round(newMonthly);
       const margin = oldRev > 0 && m.opportunity_margin != null ? Math.round(+m.opportunity_margin / oldRev * rev * 100) / 100 : (mp != null ? Math.round(rev * mp) / 100 : m.opportunity_margin);
-      await api('revenue_stream_months', 'PATCH', { opportunity_revenue: rev, opportunity_margin: margin }, 'id=eq.' + m.id, { prefer: 'return=minimal' });
+      await api('revenue_stream_months', 'PATCH', Object.assign({ opportunity_revenue: rev, opportunity_margin: margin }, m.secured_revenue != null ? { secured_revenue: rev, secured_margin: margin } : {}), 'id=eq.' + m.id, { prefer: 'return=minimal' });
       m.opportunity_revenue = rev; m.opportunity_margin = margin;
     }
     try { await api('deal_variations', 'PATCH', { stream_written: true }, 'id=eq.' + v.id, { prefer: 'return=minimal' }); const vv = (_oppContract.vars || []).find(x => +x.id === +v.id); if (vv) vv.stream_written = true; } catch (e) {}
-    if (typeof oppMonths === 'object') { months.forEach(m => { oppMonths[m.month] = { revenue: m.opportunity_revenue, margin: m.opportunity_margin }; }); if (typeof buildRevGrid === 'function') { buildRevGrid(); if (typeof recalcGrid === 'function') recalcGrid(); } }
+    if (typeof oppMonths === 'object') { months.forEach(m => { oppMonths[m.month] = Object.assign(oppMonths[m.month] || {}, { revenue: m.opportunity_revenue, margin: m.opportunity_margin }); }); if (typeof buildRevGrid === 'function') { buildRevGrid(); if (typeof recalcGrid === 'function') recalcGrid(); } }
     oppContractRender();   // the history row gains its "stream revised" tag
     showStatus('Revenue stream revised from ' + fmtYM(base.month) + ': ' + ctMoney(newMonthly) + ' a month.');
   } catch (e) { showStatus('The stream was not fully revised: ' + e.message, 'error'); }
@@ -7880,6 +7904,24 @@ function isRevLocked(deal, oppStream) {
   if (oppStream && oppStream.locked) return true;
   return [5, 7, 8].includes(+deal?.stage_id);
 }
+
+// v7.10.112 (Richard 2026-12-29: one set of figures for the deal and the pipeline): a deal's figures
+// live on ONE stream, picked the same way everywhere — the deal page, the Revenue Pipeline, the
+// contract's stream revision and take_forecast_snapshot (sql/pipeline_past_months_not_invoiced.sql).
+// The fulfilment stream when it carries any month figure (the imported contracts: 70 of 74 on prod
+// hold their months there and nothing on the opportunity stream), else the opportunity stream, else
+// whatever single stream exists. `streams` = the deal's revenue_streams rows, each with its `months`
+// (revenue_stream_months rows) attached. A month's figure is opportunity_revenue, else secured_revenue.
+function revMonthFig(m) { return m.opportunity_revenue != null ? +m.opportunity_revenue : (m.secured_revenue != null ? +m.secured_revenue : null); }
+function revMonthMar(m) { return m.opportunity_margin != null ? +m.opportunity_margin : (m.secured_margin != null ? +m.secured_margin : null); }
+function revStreamPick(streams) {
+  const list = (streams || []).slice().sort((a, b) => (+a.id) - (+b.id));
+  const hasFig = s => (s.months || []).some(m => revMonthFig(m) != null || revMonthMar(m) != null || m.is_actual_revenue);
+  return list.find(s => s.stream_type === 'fulfilment' && hasFig(s)) || list.find(s => s.stream_type === 'opportunity') || list[0] || null;
+}
+// A month is PAST once it has ended (Richard 2026-12-29: "as soon as the month ends"); the past is
+// known, so a past month with no actual recorded counts as ZERO and is shown as not invoiced.
+function revMonthIsPast(ym) { return ym < new Date().toISOString().slice(0, 7); }
 
 function getFYMonths(fy) {
   const startMonthName = appSettings['fy_start_month'] || 'April';
@@ -7926,7 +7968,7 @@ async function openNewOpportunity() {
   resetOppDirty();
   _oppAsOpened = null;   // nothing to revert to — a new deal exists only on Save
   oppData = {};
-  oppMonths = {};
+  oppMonths = {}; oppStream = null;
   oppRevLocked = false;
   dealAdminMode = false;
   _oppDeliveryPick = undefined; oppDeliveryRights = new Set();   // v7.10.51
@@ -7991,12 +8033,13 @@ async function openOpportunity(id, adminMode = false) {
     // v7.9.36: the deal row and its opportunity stream are both keyed by the id,
     // so they load together (was: deal → streams → months → form → owner →
     // collaborators → contacts → engagements, eight dependent round trips).
-    const [deals, streams] = await Promise.all([
+    const [deals, allStreams] = await Promise.all([
       apiGet('deals', 'id=eq.' + id + '&select=*'),
-      apiGet('revenue_streams', 'deal_id=eq.' + id + '&stream_type=eq.opportunity&select=id,locked'),
+      apiGet('revenue_streams', 'deal_id=eq.' + id + '&select=id,stream_type,locked&order=id.asc'),   // v7.10.112: every stream, one is picked below
     ]);
+    const streams = allStreams.filter(s => s.stream_type === 'opportunity');   // the lock lives on the opportunity stream
     oppData = deals[0] || { id };
-    oppMonths = {};
+    oppMonths = {}; oppStream = null;
     _oppClearFields();   // nothing from the previous deal may linger in a box this deal leaves empty
     oppScoreReset();
     // Revert baseline: the autosave columns exactly as the database holds them now.
@@ -8015,13 +8058,19 @@ async function openOpportunity(id, adminMode = false) {
 
     // Months (needs the stream id), the form's lookups, collaborators, contacts
     // and the engagement list are independent of one another — one round.
-    const monthsP = streams.length
-      ? apiGet('revenue_stream_months', 'stream_id=eq.' + streams[0].id + '&select=*')
+    // v7.10.112: the months of EVERY stream, then revStreamPick names the one the deal shows and
+    // saves to (the pipeline reads the same one) — an imported contract's months are on its
+    // fulfilment stream, a deal secured in Focus keeps its opportunity stream.
+    const monthsP = allStreams.length
+      ? apiGetAll('revenue_stream_months', 'stream_id=in.(' + allStreams.map(s => +s.id).join(',') + ')&select=*&order=month.asc')
       : Promise.resolve([]);
-    const [months] = await Promise.all([monthsP, initOppForm(), loadCollaborators(id), loadOppContacts(id), loadEngagements(id), oppScoreLoad(id)]);
+    const [allMonths] = await Promise.all([monthsP, initOppForm(), loadCollaborators(id), loadOppContacts(id), loadEngagements(id), oppScoreLoad(id)]);
     oppScoreFreshStages();   // background, once per page load (after initOppForm, which re-applies the cached stage rows)
+    allStreams.forEach(s => { s.months = allMonths.filter(m => +m.stream_id === +s.id); });
+    oppStream = revStreamPick(allStreams);
+    const months = oppStream ? oppStream.months : [];
     months.forEach(m => {
-      oppMonths[m.month] = { revenue: m.opportunity_revenue, margin: m.opportunity_margin };
+      oppMonths[m.month] = { revenue: revMonthFig(m), margin: revMonthMar(m), actual: m.is_actual_revenue ? (m.actual_revenue != null ? +m.actual_revenue : null) : null, isActual: !!m.is_actual_revenue };
     });
     oppIdentRefresh();   // before the page shows: never the previous deal's client / name / type
     document.getElementById('opp-page-title').textContent = 'Edit Opportunity';
@@ -8332,6 +8381,7 @@ function applyOppReadOnly(level, why) {
     if (el.closest('#opp-tab-contract') || el.closest('#opp-tab-posts') || el.closest('#opp-tab-items')) return;   // v7.10.106 / v7.10.107: the contract tabs draw their controls by their own right
     el.disabled = level !== 'full' && !((level === 'engagement' || level === 'delivery') && inEng) && !(terms && TERMS_IDS.includes(el.id));
     if (el.classList.contains('rev-past')) el.disabled = true;   // v7.9.48: past months stay read-only
+    if (el.classList.contains('rev-actual')) el.disabled = !oppActualsCan();   // v7.10.112: the Invoiced row has its own right
   });
 
   // Core Save is only available with full edit rights (v7.10.51: or the delivery 'terms' area).
@@ -13744,7 +13794,7 @@ async function rsgServiceChanged(v) {
     if (!ok) { document.getElementById('rsg-service-sub').value = before; return; }
     try {
       if (oppData && oppData.id) {
-        const streams = await apiGet('revenue_streams', 'deal_id=eq.' + oppData.id + '&stream_type=eq.opportunity&select=id');
+        const streams = oppStream && oppStream.id ? [oppStream] : await apiGet('revenue_streams', 'deal_id=eq.' + oppData.id + '&stream_type=eq.opportunity&select=id');   // v7.10.112: the picked stream
         if (streams.length) await api('revenue_stream_months', 'DELETE', null, 'stream_id=in.(' + streams.map(s => s.id).join(',') + ')');
       }
       oppMonths = {};
@@ -13866,7 +13916,7 @@ async function rsgClear() {
   if (!await confirmDialog({ title: 'Clear revenue stream', message: 'Remove every month from this opportunity\'s revenue stream? The saved months are deleted now; the generator inputs stay.', confirmLabel: 'Clear', danger: true })) return;
   try {
     if (oppData && oppData.id) {
-      const streams = await apiGet('revenue_streams', 'deal_id=eq.' + oppData.id + '&stream_type=eq.opportunity&select=id');
+      const streams = oppStream && oppStream.id ? [oppStream] : await apiGet('revenue_streams', 'deal_id=eq.' + oppData.id + '&stream_type=eq.opportunity&select=id');   // v7.10.112: the picked stream
       if (streams.length) await api('revenue_stream_months', 'DELETE', null, 'stream_id=in.(' + streams.map(s => s.id).join(',') + ')');
     }
     oppMonths = {};
@@ -24559,8 +24609,30 @@ function buildRevGrid() {
       const display = v && +v > 0 ? Math.round(+v).toLocaleString('en-US') : '';
       const past = m < thisMonth || (startMonth && m < startMonth && !(+oppMonths[m]?.revenue > 0));   // revenue is projected from the start date
       const dis = (oppRevLocked || past) ? ' disabled' : '';
-      return `<td${past ? ' class="rev-past"' : ''}><input class="rev-input${past ? ' rev-past' : ''}" type="text" inputmode="numeric" id="rev-r-${m}" value="${display}" placeholder="${past ? '' : '0'}"${dis}${past ? ' title="' + (m < thisMonth ? 'Past month' : 'Before the start date') + '"' : ''} oninput="onRevInput('${m}')" onfocus="onRevFocus('${m}')" onblur="onRevBlur('${m}')"></td>`;
+      const due = m < thisMonth && +v > 0 && oppMonths[m]?.actual == null;   // v7.10.112: a past month's forecast with nothing invoiced — counts as 0 in the pipeline
+      const title = due ? 'Past month — forecast ' + formatRev(+v) + ', nothing invoiced yet: the pipeline counts it as 0 until an actual is entered below' : past ? (m < thisMonth ? 'Past month' : 'Before the start date') : '';
+      return `<td class="${past ? 'rev-past' : ''}${due ? ' rev-due' : ''}"><input class="rev-input${past ? ' rev-past' : ''}" type="text" inputmode="numeric" id="rev-r-${m}" value="${display}" placeholder="${past ? '' : '0'}"${dis}${title ? ' title="' + escAttr(title) + '"' : ''} oninput="onRevInput('${m}')" onfocus="onRevFocus('${m}')" onblur="onRevBlur('${m}')"></td>`;
     }).join('');
+
+    // v7.10.112: the Invoiced row — the actual invoiced for each PAST month (ex VAT), typed by hand
+    // (Richard loads them until the Pastel export exists) by whoever holds the actuals right
+    // (oppActualsCan); saved on blur, month by month. A past month with a forecast and no actual
+    // reads "not invoiced" in amber; a month still to come takes no actual.
+    const canAct = oppActualsCan();
+    const actualInputs = months.map(m => {
+      const c = oppMonths[m] || {};
+      const past = m < thisMonth;
+      const has = c.actual != null;
+      const due = past && +c.revenue > 0 && !has;
+      const display = has ? Math.round(+c.actual).toLocaleString('en-US') : '';
+      if (!past) return `<td class="rev-act-future" title="Not yet past — an actual can be entered once the month has ended"></td>`;
+      const dis = canAct ? '' : ' disabled';
+      const title = has ? 'Invoiced ' + formatRev(+c.actual) + (c.revenue ? ' against a forecast of ' + formatRev(+c.revenue) : '') : due ? 'Not invoiced — forecast ' + formatRev(+c.revenue) + ' expected' : 'No forecast and nothing invoiced';
+      return `<td class="rev-act${due ? ' rev-due' : ''}${has ? ' rev-has-act' : ''}" title="${escAttr(title)}"><input class="rev-input rev-actual" type="text" inputmode="numeric" id="rev-a-${m}" value="${display}" placeholder="${due ? 'not invoiced' : (canAct ? '0' : '')}"${dis} onfocus="onRevFocus('${m}', 'a')" onblur="onActualBlur('${m}')" onkeydown="if(event.key==='Enter'){this.blur();}"></td>`;
+    }).join('');
+    const yearActTotal = months.reduce((s,m) => s + (oppMonths[m]?.actual != null ? +oppMonths[m].actual : 0), 0);
+    const yearDueTotal = months.reduce((s,m) => s + ((m < thisMonth && oppMonths[m]?.actual == null) ? (+oppMonths[m]?.revenue || 0) : 0), 0);
+    const showAct = months.some(m => m < thisMonth);   // a year wholly in the future has no Invoiced row
 
     const marginCalcs = months.map(m =>
       `<td class="rev-calc" id="rev-m-${m}">${formatRev(calcMargin(m))}</td>`
@@ -24587,6 +24659,11 @@ function buildRevGrid() {
             ${marginCalcs}
             <td class="total-col" id="rev-yr-mar-${fy}">${formatRev(yearMarginTotal)}</td>
           </tr>
+          ${showAct ? `<tr class="rev-act-row">
+            <td class="row-label" title="What was invoiced for each past month, ex VAT. A past month with nothing invoiced counts as 0 in the Revenue Pipeline.">Invoiced <span style="font-weight:normal;color:var(--text3);">(actual)</span></td>
+            ${actualInputs}
+            <td class="total-col" id="rev-yr-act-${fy}" title="${escAttr('Invoiced ' + formatRev(yearActTotal) + (yearDueTotal ? ' · not invoiced ' + formatRev(yearDueTotal) : ''))}">${formatRev(yearActTotal)}${yearDueTotal ? `<div class="rev-due-note">${formatRev(yearDueTotal)} not invoiced</div>` : ''}</td>
+          </tr>` : ''}
         </tbody>
       </table>
     </div>`;
@@ -24621,10 +24698,58 @@ function onRevInput(month) {
   updateRevTotals();
 }
 
-function onRevFocus(month) {
-  const el = document.getElementById('rev-r-' + month);
+function onRevFocus(month, kind) {
+  const el = document.getElementById('rev-' + (kind === 'a' ? 'a' : 'r') + '-' + month);
   if (!el) return;
   el.value = (el.value || '').replace(/,/g, '');
+}
+
+// ── Actuals (v7.10.112) ──────────────────────────────────────────────────────
+// Who may type an actual: Deal Administration, the actuals delivery area (the delivery owner holds
+// every area; a delegate the ones given), or an administer_deals holder. The sales owner may not.
+function oppActualsCan() {
+  if (!oppData || !oppData.id) return false;
+  if (dealAdminMode || (typeof can === 'function' && can('administer_deals'))) return true;
+  return typeof deliveryCan === 'function' && deliveryCan('actuals');
+}
+// Blur on an Invoiced cell: a changed figure is saved at once on the deal's picked stream
+// (actual_revenue + is_actual_revenue; the margin actual follows at the deal's margin %, flagged
+// too, so the margin metric reads the month the same way). Cleared = not invoiced again.
+async function onActualBlur(month) {
+  const el = document.getElementById('rev-a-' + month);
+  if (!el) return;
+  const raw = (el.value || '').replace(/[^0-9.]/g, '');
+  const val = raw === '' ? null : (parseFloat(raw) || 0);
+  const cur = oppMonths[month] || (oppMonths[month] = {});
+  const before = cur.actual != null ? +cur.actual : null;
+  el.value = val != null ? Math.round(val).toLocaleString('en-US') : '';
+  if ((before == null && val == null) || (before != null && val != null && Math.abs(before - val) < 0.005)) return;
+  if (!oppActualsCan()) { el.value = before != null ? Math.round(before).toLocaleString('en-US') : ''; return; }
+  try {
+    await oppActualSave(month, val);
+    cur.actual = val; cur.isActual = val != null;
+    buildRevGrid();
+    showStatus(val != null ? ppDate(month + '-01').replace(/^\d+ /, '') + ': invoiced ' + formatRev(val) + ' recorded.' : ppDate(month + '-01').replace(/^\d+ /, '') + ': actual cleared — not invoiced.');
+  } catch (e) {
+    el.value = before != null ? Math.round(before).toLocaleString('en-US') : '';
+    showStatus('The actual was not saved: ' + e.message, 'error');
+  }
+}
+async function oppActualSave(month, val) {
+  if (!oppData || !oppData.id) throw new Error('no deal open');
+  if (!oppStream || !oppStream.id) {   // a deal with no stream yet: the opportunity stream is created for the actual
+    const made = await api('revenue_streams', 'POST', { deal_id: oppData.id, stream_type: 'opportunity', locked: false }, 'select=id,stream_type,locked');
+    oppStream = Object.assign({ months: [] }, made[0]);
+  }
+  const mp = oppMarginPct();
+  const payload = val != null
+    ? { stream_id: oppStream.id, month, actual_revenue: val, is_actual_revenue: true, actual_margin: Math.round(val * mp) / 100, is_actual_margin: true }
+    : { stream_id: oppStream.id, month, actual_revenue: null, is_actual_revenue: false, actual_margin: null, is_actual_margin: false };
+  const existing = await apiGet('revenue_stream_months', 'stream_id=eq.' + oppStream.id + '&month=eq.' + month + '&select=id');
+  if (existing.length) await api('revenue_stream_months', 'PATCH', payload, 'id=eq.' + existing[0].id, { prefer: 'return=minimal' });
+  else if (val != null) await api('revenue_stream_months', 'POST', payload, '', { prefer: 'return=minimal' });
+  const row = (oppStream.months || []).find(m => m.month === month);
+  if (row) Object.assign(row, payload); else if (val != null) (oppStream.months = oppStream.months || []).push(payload);
 }
 
 function onRevBlur(month) {
@@ -25247,8 +25372,11 @@ async function saveRevenueStream(dealId) {
   // moment a deal is being secured oppRevLocked is still false, so the final
   // forecast is captured before runSecuredProcess locks it.)
   if (oppRevLocked) return;
-  // Get or create opportunity stream
-  let streams = await apiGet('revenue_streams', 'deal_id=eq.' + dealId + '&stream_type=eq.opportunity&select=*');
+  // v7.10.112: the picked stream (revStreamPick) when the open deal is this one — an imported
+  // contract's fulfilment stream keeps its figures and gets both figure columns written; else the
+  // opportunity stream, created when missing.
+  const onFul = oppStream && oppData && +oppData.id === +dealId && oppStream.stream_type === 'fulfilment';
+  let streams = onFul ? [oppStream] : await apiGet('revenue_streams', 'deal_id=eq.' + dealId + '&stream_type=eq.opportunity&select=*');
   let streamId;
   if (streams.length) {
     streamId = streams[0].id;
@@ -25266,12 +25394,12 @@ async function saveRevenueStream(dealId) {
   // a 12-month forecast). If this database refuses the upsert, fall through to
   // the month-by-month path below.
   try {
-    const rows = monthEntries.map(([month, vals]) => ({
+    const rows = monthEntries.map(([month, vals]) => Object.assign({
       stream_id: streamId,
       month,
       opportunity_revenue: +vals.revenue,
       opportunity_margin: Math.round((vals.revenue * marginPctAll / 100) * 100) / 100,
-    }));
+    }, onFul ? { secured_revenue: +vals.revenue, secured_margin: Math.round((vals.revenue * marginPctAll / 100) * 100) / 100 } : {}));
     await api('revenue_stream_months', 'POST', rows, 'on_conflict=stream_id,month',
       { prefer: 'resolution=merge-duplicates,return=minimal' });
     return;
@@ -25280,12 +25408,12 @@ async function saveRevenueStream(dealId) {
     const existing = await apiGet('revenue_stream_months', `stream_id=eq.${streamId}&month=eq.${month}&select=id`);
     const marginPct = marginPctAll;
     const marginRand = Math.round((vals.revenue * marginPct / 100) * 100) / 100;
-    const monthPayload = {
+    const monthPayload = Object.assign({
       stream_id: streamId,
       month,
       opportunity_revenue: +vals.revenue,
       opportunity_margin: marginRand,
-    };
+    }, onFul ? { secured_revenue: +vals.revenue, secured_margin: marginRand } : {});
     if (existing.length) {
       await api('revenue_stream_months', 'PATCH', monthPayload, 'id=eq.' + existing[0].id);
     } else {
@@ -30542,7 +30670,7 @@ const RPP = (function () {
     { key:'unscored', label:'not scored',               tip:'An unsecured deal whose probability was typed with no calculator answers behind it' },
     { key:'typed',    label:'typed, differs from score', tip:'The probability on the deal is not what its calculator answers say' },
     { key:'overdue',  label:'order date passed',        tip:'An unsecured deal whose expected order date is in the past' },
-    { key:'noActual', label:'past months, no actual',   tip:'Months already gone that still carry a projection with no actual recorded — the figure shown is the forecast, not what happened' },
+    { key:'noActual', label:'past months not invoiced', tip:'Months already gone that carry a forecast with no actual recorded — counted as 0 until the invoiced amount is entered on the deal (v7.10.112)' },
     { key:'noStream', label:'no revenue stream',        tip:'An open deal with a probability but no revenue months — it adds nothing to the figure, which is understated by it' },
   ];
   const thisMonth = () => new Date().toISOString().slice(0, 7);
@@ -30602,17 +30730,25 @@ const RPP = (function () {
   // the month without an actual (the variance chips measure actuals against it); `weighted` is the
   // Projected valuation whatever the mode, which is what a forecast snapshot holds. There is no stored
   // "secured" value: the frozen figure lives in secured_snapshots (audit only, never read here).
+  // v7.10.112 (Richard 2026-12-29: "when a month is in the past, and no actual has been recorded, the
+  // value must obviously be zero… the past is known"): a month that has ENDED with no actual is part
+  // `due` — it counts 0 in every figure (value and weighted), while `forecast` keeps what was expected
+  // so the cell, the strip and the drill can say "R x not invoiced". The month ends when the next
+  // one starts (fyByKey months are 'YYYY-MM'; thisMonth() is the running month, never past).
   function layers(d, fyKey, i){
     const c = cellOf(d, fyKey, i);
-    if (!c) return { projection:0, actual:null, part:null, forecast:0, weighted:0, value:0 };
+    if (!c) return { projection:0, actual:null, part:null, forecast:0, weighted:0, value:0, due:0 };
     const isM = metric === 'margin';
     const base = isM ? (c.oppMar||0) : (c.oppRev||0);   // the deal's projection for the month, unweighted
     const act  = isM ? c.actMar : c.actRev;             // real actual column; null if absent
-    const weighted = d.secured ? base : d.open ? base*(d.prob/100) : 0;
+    const past = act==null && fyByKey[fyKey].months[i] < thisMonth();
     const forecast = d.secured ? base : d.open ? (unsMode==='total' ? base : base*(d.prob/100)) : 0;
-    const part = act!=null ? 'act' : d.secured ? 'sec' : d.open ? 'pot' : null;
-    return { projection: base, actual: act!=null ? act : null, part, forecast, weighted, value: act!=null ? act : forecast };
+    const weighted = past ? 0 : d.secured ? base : d.open ? base*(d.prob/100) : 0;
+    const part = act!=null ? 'act' : past ? (forecast ? 'due' : null) : d.secured ? 'sec' : d.open ? 'pot' : null;
+    return { projection: base, actual: act!=null ? act : null, part, forecast, weighted, value: act!=null ? act : past ? 0 : forecast, due: part==='due' ? forecast : 0 };
   }
+  // The not-invoiced sum over a list of deals for one month (or a whole FY when i is null)
+  const dueOf = (list, fyKey, i) => list.reduce((s, m) => { const f = fyByKey[fyKey]; return s + (i==null ? f.months.reduce((t,_,j)=> t + layers(m,fyKey,j).due, 0) : layers(m,fyKey,i).due); }, 0);
   const effective = L => L.value;
   // ── targets (v7.10.05) ──
   // The target set for a scope and period, in the page's metric. An FY target is matched by the FY its
@@ -30637,8 +30773,9 @@ const RPP = (function () {
     return `<br><span class="vchip ${pct>0?'up':'down'}">${pct>0?'▲':'▼'} ${Math.abs(pct)}%</span>`;
   }
   function monthCell(L, edge, noact){
-    const cls = 'num' + (edge?' fy-edge':'') + (L.actual!=null?' actual':'') + (noact?' noact':'');
+    const cls = 'num' + (edge?' fy-edge':'') + (L.actual!=null?' actual':'') + (noact?' noact':'') + (L.part==='due'?' due':'');
     const chip = (varianceOn && L.actual!=null) ? varChip(L.actual, L.forecast) : '';
+    if (L.part==='due') return `<td class="${cls}" title="${escAttr('Past month, nothing invoiced: counted as 0. Forecast ' + money(L.due) + ' not invoiced.')}">0<span class="due-chip">${fmt(L.due)} due</span></td>`;   // v7.10.112
     return `<td class="${cls}">${fmt(effective(L))}${chip}</td>`;
   }
 
@@ -30792,8 +30929,8 @@ const RPP = (function () {
     let body=''; let gDeal=0; const fyT={}; winFYs.forEach(f=>fyT[f.key]=0); const monT=Array.from({length:12},()=>0);
     drillTargets = [{ label:'All deals shown', list: deals }];
     const target = (label, list) => drillTargets.push({ label, list }) - 1;
-    const dcell = (idx, fy, i, cls, v) =>
-      `<td class="${cls} drill" title="Click for the deals behind this figure" onclick="event.stopPropagation();RPP.drill(${idx},${fy==null?'null':fy},${i==null?'null':i})">${fmt(v)}</td>`;
+    const dcell = (idx, fy, i, cls, v, due) =>
+      `<td class="${cls} drill${due?' has-due':''}" title="${due ? escAttr(money(due) + ' expected but not invoiced (counted as 0) — click for the deals behind this figure') : 'Click for the deals behind this figure'}" onclick="event.stopPropagation();RPP.drill(${idx},${fy==null?'null':fy},${i==null?'null':i})">${fmt(v)}${due ? `<span class="due-chip">${fmt(due)} due</span>` : ''}</td>`;   // v7.10.112: due = not invoiced
 
     const lineageTag = d =>
       d.otype==='extension' ? ' <span class="tag-ext">Extension</span>' :
@@ -30834,7 +30971,7 @@ const RPP = (function () {
       winFYs.forEach(f=>{
         const t = list.reduce((s,m)=>s+fyValue(m,f.key),0);
         if (f.key===effOpen){
-          f.months.forEach((mk,i)=>{ const v=list.reduce((s,m)=>s+effective(layers(m,f.key,i)),0); row+=dcell(idx, f.key, i, 'num'+(i===0?' fy-edge':''), v); });
+          f.months.forEach((mk,i)=>{ const v=list.reduce((s,m)=>s+effective(layers(m,f.key,i)),0); row+=dcell(idx, f.key, i, 'num'+(i===0?' fy-edge':''), v, dueOf(list, f.key, i)); });
           row+=dcell(idx, f.key, null, 'num col-total', t);
         } else row+=dcell(idx, f.key, null, 'num col-total fy-edge', t);
       });
@@ -30935,7 +31072,7 @@ const RPP = (function () {
     let foot = `<td>TOTAL</td>${showDetail ? '<td></td>' : ''}${dcell(0, null, null, 'num', gDeal)}`;
     if (showDetail) ATTRS.forEach(()=>foot+=`<td></td>`);
     winFYs.forEach(f=>{
-      if (f.key===effOpen){ f.months.forEach((mk,i)=>foot+=dcell(0, f.key, i, 'num', monT[i])); foot+=dcell(0, f.key, null, 'num', fyT[f.key]); }
+      if (f.key===effOpen){ f.months.forEach((mk,i)=>foot+=dcell(0, f.key, i, 'num', monT[i], dueOf(deals, f.key, i))); foot+=dcell(0, f.key, null, 'num', fyT[f.key]); }
       else foot+=dcell(0, f.key, null, 'num', fyT[f.key]);
     });
 
@@ -31003,7 +31140,7 @@ const RPP = (function () {
       : `${label} = Actual to date + Secured${s ? '' : ' (off)'} + ${potLabel}${u ? '' : ' (off)'}`;
     const off = [s ? null : 'secured', u ? null : 'unsecured'].filter(Boolean);
     const note = !s && !u ? formula + '.'
-      : `${label} = ` + (s ? 'secured deals (actuals where recorded, else the projection in full)' : '') + (s && u ? ' + ' : '') +
+      : `${label} = ` + (s ? 'secured deals (actuals where recorded, 0 for a past month with nothing invoiced, else the projection in full)' : '') + (s && u ? ' + ' : '') +
         (u ? (w ? 'open unsecured deals weighted by probability' : 'open unsecured deals in full, as if every one of them lands') : '') +
         (off.length ? `; ${off.join(' and ')} deals are switched off` : '') + '.';
     return { label, formula, note, potLabel, potTip, s, u, w };
@@ -31050,10 +31187,10 @@ const RPP = (function () {
   // the page, so it adds nothing. Actual to date is over whatever is listed (an actual is a fact).
   function renderTotStrip(){
     const B = basisText();
-    let act=0, sec=0, pot=0;
+    let act=0, sec=0, pot=0, due=0, dueN=0;
     visibleDeals().forEach(d=> FYS.forEach(f=> f.months.forEach((mk,i)=>{
       const L=layers(d,f.key,i);
-      if (L.part==='act') act += L.value; else if (L.part==='sec') sec += L.value; else if (L.part==='pot') pot += L.value;
+      if (L.part==='act') act += L.value; else if (L.part==='sec') sec += L.value; else if (L.part==='pot') pot += L.value; else if (L.part==='due'){ due += L.due; dueN++; }
     })));
     const cell = (k,v,part,extra='',tip='') => `<div class="tot click ${extra}" title="${escAttr(tip)} — click for the deals behind it" onclick="RPP.drill(0,null,null,'${part}')"><span class="k">${k}</span><span class="v">${fmt(v)}</span></div>`;
     const offCell = (k,tip) => `<div class="tot off" title="${escAttr(tip)}"><span class="k">${k}</span><span class="v">off</span></div>`;
@@ -31061,10 +31198,12 @@ const RPP = (function () {
     document.getElementById('rpp-totstrip').innerHTML =
       cell(B.label, act+sec+pot, 'head', 'head', B.formula) + op('=') +
       cell('Actual to date', act, 'act', 'actual', 'Recorded actuals on the deals shown') + op('+') +
-      (B.s ? cell('Secured', sec, 'sec', '', 'Secured deals, months with no actual recorded yet')
+      (B.s ? cell('Secured', sec, 'sec', '', 'Secured deals, months still to come (a past month with nothing invoiced counts 0)')
            : offCell('Secured', 'Secured deals are switched off — the Secured switch or chip puts them back')) + op('+') +
       (B.u ? cell(B.potLabel, pot, 'pot', '', B.potTip)
-           : offCell(B.potLabel, 'Unsecured deals are switched off — the Unsecured switch or the open-stage chips put them back'));
+           : offCell(B.potLabel, 'Unsecured deals are switched off — the Unsecured switch or the open-stage chips put them back')) +
+      // v7.10.112: past months with nothing invoiced count 0 above; this tile says what was expected of them
+      (due ? `<div class="tot click due" title="${escAttr(dueN + ' past month' + (dueN===1?'':'s') + ' with a forecast and nothing invoiced — counted as 0 above until an actual is entered on the deal')} — click for the deals behind it" onclick="RPP.drill(0,null,null,'due')"><span class="k">Not invoiced · counted as 0</span><span class="v">${fmt(due)}</span></div>` : '');
   }
 
   function syncControls(){
@@ -31148,40 +31287,40 @@ const RPP = (function () {
                  : (()=>{ const [Y,M]=f0.months[mi].split('-'); return `${MNAMES[+M-1]} ${Y}`; })();
     const isM = metric==='margin', B = basisText();
     const rows = t.list.map(d=>{
-      let proj=0, act=0, sec=0, pot=0, actMonths=0, months=0;
+      let proj=0, act=0, sec=0, pot=0, due=0, actMonths=0, dueMonths=0, months=0;
       fys.forEach(f=> (mi==null ? f.months.map((_,i)=>i) : [mi]).forEach(i=>{
         const L = layers(d,f.key,i);
         if (!(L.projection || L.actual!=null)) return;
         months++; proj += L.projection;
-        if (L.part==='act'){ act += L.value; actMonths++; } else if (L.part==='sec') sec += L.value; else if (L.part==='pot') pot += L.value;
+        if (L.part==='act'){ act += L.value; actMonths++; } else if (L.part==='sec') sec += L.value; else if (L.part==='pot') pot += L.value; else if (L.part==='due'){ due += L.due; dueMonths++; }
       }));
-      return { d, proj, act, sec, pot, total: act+sec+pot, actMonths, months };
-    }).filter(r=> fl ? trustHas(r.d.trust, fl.key) : r.months > 0);   // a flag lists its deals whether or not they carry a figure
-    const key = part==='act' ? 'act' : part==='sec' ? 'sec' : part==='pot' ? 'pot' : 'total';
+      return { d, proj, act, sec, pot, due, total: act+sec+pot, actMonths, dueMonths, months };
+    }).filter(r=> fl ? trustHas(r.d.trust, fl.key) : part==='due' ? r.due > 0 : r.months > 0);   // a flag lists its deals whether or not they carry a figure
+    const key = part==='act' ? 'act' : part==='sec' ? 'sec' : part==='pot' ? 'pot' : part==='due' ? 'due' : 'total';
     rows.sort((a,b)=> (b[key]-a[key]) || (b.total-a.total) || a.d.client.localeCompare(b.d.client));
-    const T = rows.reduce((o,r)=>{ o.proj+=r.proj; o.act+=r.act; o.sec+=r.sec; o.pot+=r.pot; return o; }, {proj:0,act:0,sec:0,pot:0});
+    const T = rows.reduce((o,r)=>{ o.proj+=r.proj; o.act+=r.act; o.sec+=r.sec; o.pot+=r.pot; o.due+=r.due; return o; }, {proj:0,act:0,sec:0,pot:0,due:0});
     const figure = T.act+T.sec+T.pot;
     const hi = k => k===key ? ' hi' : '';
     const num = (k, v, cls='') => `<td class="num${hi(k)}${cls}">${v ? money(v) : '–'}</td>`;
     const body = rows.map(r=>{
       const d = r.d;
       const tag = d.otype==='extension' ? ' <span class="tag-ext">Extension</span>' : d.otype==='variation' ? ' <span class="tag-var">Variation</span>' : '';
-      const how = r.actMonths ? `${r.actMonths} of ${r.months} month${r.months===1?'':'s'} actual` : d.secured ? 'secured' : d.open ? (B.w ? `× ${d.prob}%` : 'in full') : 'closed — not counted';
+      const how = (r.actMonths ? `${r.actMonths} of ${r.months} month${r.months===1?'':'s'} actual` : d.secured ? 'secured' : d.open ? (B.w ? `× ${d.prob}%` : 'in full') : 'closed — not counted') + (r.dueMonths ? `<br><span class="dd-due">${r.dueMonths} past month${r.dueMonths===1?'':'s'} not invoiced</span>` : '');
       return `<tr onclick="closeModal();openOpportunity(${d.id})" title="Open the deal">` +
         `<td><div class="dd-deal">${escHtml(d.deal)}${tag}</div><div class="dd-sub">${escHtml(d.client)} · ${escHtml(d.owner)}</div></td>` +
         `<td>${stageBadge(d.stage)}</td><td class="num">${d.prob}%</td>` +
-        num('proj', r.proj) + num('act', r.act, r.act?' actual':'') + num('sec', r.sec) + num('pot', r.pot) + num('total', r.total) +
+        num('proj', r.proj) + num('act', r.act, r.act?' actual':'') + num('due', r.due, r.due?' due':'') + num('sec', r.sec) + num('pot', r.pot) + num('total', r.total) +
         `<td class="dd-how">${how}</td>${showTrust ? `<td class="dd-flags">${trustTags(d.trust)}</td>` : ''}</tr>`;
-    }).join('') || `<tr><td colspan="10" style="text-align:center;color:var(--text3);padding:14px;">${fl ? 'No deal shown carries this flag.' : 'No deal carries a figure in this period.'}</td></tr>`;
+    }).join('') || `<tr><td colspan="11" style="text-align:center;color:var(--text3);padding:14px;">${fl ? 'No deal shown carries this flag.' : part==='due' ? 'No past month without an actual.' : 'No deal carries a figure in this period.'}</td></tr>`;
     const foot = `<tr class="tot"><td>TOTAL · ${rows.length} deal${rows.length===1?'':'s'}</td><td></td><td></td>` +
-      num('proj', T.proj) + num('act', T.act) + num('sec', T.sec) + num('pot', T.pot) + num('total', T.act+T.sec+T.pot) + `<td></td>${showTrust ? '<td></td>' : ''}</tr>`;
+      num('proj', T.proj) + num('act', T.act) + num('due', T.due) + num('sec', T.sec) + num('pot', T.pot) + num('total', T.act+T.sec+T.pot) + `<td></td>${showTrust ? '<td></td>' : ''}</tr>`;
     showModal('<div class="modal-overlay" onmousedown="if(event.target===this)this._md=Date.now()" onclick="if(event.target===this&&Date.now()-this._md<300)closeModal()">' +
       '<div class="modal rpp-drill" style="width:' + (showTrust ? 1240 : 1040) + 'px;"><div class="modal-header"><div><div class="modal-title">' + escHtml(t.label) + (fl ? ' — ' + escHtml(fl.label) : '') + '</div>' +
       '<div class="dd-scope">' + escHtml(period) + ' · ' + (isM ? 'Margin' : 'Revenue') + ' · ' + escHtml(B.formula) + ' · ' + (fl ? 'these deals carry <b>' + money(figure) + '</b> of the figure' : 'figure <b>' + money(figure) + '</b>') + (fl ? ' · ' + escHtml(fl.tip) : '') + '</div></div>' +
       '<button class="modal-close" onclick="closeModal()">×</button></div>' +
-      '<div class="modal-body" style="padding:0;"><table><thead><tr><th>Deal</th><th>Stage</th><th class="num">Prob</th><th class="num" title="The unweighted revenue stream for the period">Stream</th><th class="num">Actual</th><th class="num">Secured</th><th class="num" title="' + escAttr(B.potTip) + '">' + (B.w ? 'Weighted' : 'In full') + '</th><th class="num" title="' + escAttr(B.formula) + '">Counted</th><th>Counted as</th>' + (showTrust ? '<th>Flags</th>' : '') + '</tr></thead>' +
+      '<div class="modal-body" style="padding:0;"><table><thead><tr><th>Deal</th><th>Stage</th><th class="num">Prob</th><th class="num" title="The unweighted revenue stream for the period">Stream</th><th class="num">Actual</th><th class="num" title="Past months with a forecast and nothing invoiced — counted as 0">Not invoiced</th><th class="num">Secured</th><th class="num" title="' + escAttr(B.potTip) + '">' + (B.w ? 'Weighted' : 'In full') + '</th><th class="num" title="' + escAttr(B.formula) + '">Counted</th><th>Counted as</th>' + (showTrust ? '<th>Flags</th>' : '') + '</tr></thead>' +
       '<tbody>' + body + '</tbody><tfoot>' + foot + '</tfoot></table>' +
-      '<div class="dd-note">Stream is the unweighted revenue stream for the period. Each month counts once: an actual where one is recorded, else the full figure on a secured deal, else ' + (B.w ? 'the projection × the deal\'s probability' : 'the full projection') + ' on an open deal; a closed deal counts nothing beyond its actuals. Click a deal to open it.</div></div></div></div>');
+      '<div class="dd-note">Stream is the unweighted revenue stream for the period. Each month counts once: an actual where one is recorded, else 0 for a month already past (Not invoiced says what was expected of it), else the full figure on a secured deal, else ' + (B.w ? 'the projection × the deal\'s probability' : 'the full projection') + ' on an open deal; a closed deal counts nothing beyond its actuals. Click a deal to open it.</div></div></div></div>');
   }
   // A deal autosaved while open from this page (name, probability, stage): patch the row and repaint
   // (closeOppPage, v7.10.01) — a Save re-renders the whole page through loadTable.
@@ -31289,11 +31428,15 @@ const RPP = (function () {
     if (ex){ if (!force) return ex.id; snaps.splice(snaps.indexOf(ex), 1); for (let i = lines.length - 1; i >= 0; i--) if (+lines[i].snapshot_id === +ex.id) lines.splice(i, 1); }
     const id = snaps.reduce((m, x) => Math.max(m, +x.id), 0) + 1, lid = () => lines.reduce((m, x) => Math.max(m, +x.id), 0) + 1;
     const streams = (db.revenue_streams || []).slice().sort((a, b) => a.id - b.id), rows = (db.revenue_stream_months || []).slice().sort((a, b) => (a.stream_id - b.stream_id) || ((a.id || 0) - (b.id || 0)));
+    // v7.10.112: one stream per deal (revStreamPick), as the page reads it
+    streams.forEach(st => { st.months = rows.filter(r => +r.stream_id === +st.id); });
+    const pickedByDeal = new Map(); streams.forEach(st => { if (!pickedByDeal.has(+st.deal_id)) pickedByDeal.set(+st.deal_id, revStreamPick(streams.filter(x => +x.deal_id === +st.deal_id))); });
     const byDeal = new Map();
     rows.forEach(r => { const st = streams.find(x => +x.id === +r.stream_id); if (!st) return;
+      const p = pickedByDeal.get(+st.deal_id); if (!p || +p.id !== +st.id) return;
       let dm = byDeal.get(+st.deal_id); if (!dm){ dm = new Map(); byDeal.set(+st.deal_id, dm); }
       const c = dm.get(r.month) || {}; const pick = (a, v) => a != null ? a : (v != null ? +v : a);
-      c.pr = pick(c.pr, r.opportunity_revenue); c.pm = pick(c.pm, r.opportunity_margin);
+      c.pr = pick(c.pr, revMonthFig(r)); c.pm = pick(c.pm, revMonthMar(r));
       if (r.is_actual_revenue) c.ar = pick(c.ar, r.actual_revenue); if (r.is_actual_margin) c.am = pick(c.am, r.actual_margin);
       dm.set(r.month, c); });
     const head = { id, for_month: month, taken_at: new Date().toISOString(), taken_by: currentUser.personId, trigger, deals: 0, lines: 0, horizon_from: null, horizon_to: null, expected_revenue: 0, expected_margin: 0, secured_revenue: 0, actual_revenue: 0, note: null };
@@ -31302,9 +31445,10 @@ const RPP = (function () {
       // v7.10.04: the kind comes from the stage, as on the page — secured in full, open × probability, closed (Lost) nothing
       const secured = dealIsSecuredStage(d.stage_id), w = secured ? 100 : isOpenStage(d.stage_id) ? prob : 0;
       dm.forEach((c, mk) => { if (c.pr == null && c.pm == null && c.ar == null && c.am == null) return;
-        const er = c.ar != null ? c.ar : Math.round((c.pr || 0) * w) / 100, em = c.am != null ? c.am : Math.round((c.pm || 0) * w) / 100;
+        const past = mk < thisMonth();   // v7.10.112: a past month with no actual is 0
+        const er = c.ar != null ? c.ar : past ? 0 : Math.round((c.pr || 0) * w) / 100, em = c.am != null ? c.am : past ? 0 : Math.round((c.pm || 0) * w) / 100;
         lines.push({ id: lid(), snapshot_id: id, deal_id: +d.id, deal_name: d.name, org_id: d.org_id, owner_id: d.owner_id, region_id: d.region_id, branch_id: d.branch_id, service_major_id: d.service_major_id, service_sub_id: d.service_sub_id, stage_id: d.stage_id, opportunity_type: d.opportunity_type || 'new_business', probability: prob, secured, month: mk, projected_revenue: c.pr, projected_margin: c.pm, actual_revenue: c.ar, actual_margin: c.am, expected_revenue: er, expected_margin: em });
-        dealIds.add(+d.id); head.lines++; head.expected_revenue += er; head.expected_margin += em; if (c.ar != null) head.actual_revenue += c.ar; else if (secured) head.secured_revenue += (c.pr || 0);
+        dealIds.add(+d.id); head.lines++; head.expected_revenue += er; head.expected_margin += em; if (c.ar != null) head.actual_revenue += c.ar; else if (secured && !past) head.secured_revenue += (c.pr || 0);
         head.horizon_from = head.horizon_from && head.horizon_from < mk ? head.horizon_from : mk; head.horizon_to = head.horizon_to && head.horizon_to > mk ? head.horizon_to : mk; }); });
     head.deals = dealIds.size; snaps.push(head); return id;
   }
@@ -31490,7 +31634,7 @@ const RPP = (function () {
     if (f.unscored) h += tag('not scored', TRUST[0].tip);
     if (f.typed!=null) h += tag(`typed · score ${f.typed}%`, TRUST[1].tip);
     if (f.overdue) h += tag('order date passed', TRUST[2].tip);
-    if (f.noActual) h += tag(`${f.noActual} past month${f.noActual===1?'':'s'} no actual`, TRUST[3].tip);
+    if (f.noActual) h += tag(`${f.noActual} past month${f.noActual===1?'':'s'} not invoiced`, TRUST[3].tip);
     if (f.noStream) h += tag('no stream', TRUST[4].tip);
     return h;
   }
@@ -31504,7 +31648,7 @@ const RPP = (function () {
     const flagged = deals.filter(d=> d.trust && d.trust.any).length;
     const chip = t => {
       const n = counts[t.key], off = (t.key==='unscored' || t.key==='typed') && !scoreOK;
-      const txt = t.key==='noActual' && n ? `${months} past month${months===1?'':'s'} without an actual on ${n} deal${n===1?'':'s'}` : `${n} ${t.label}`;
+      const txt = t.key==='noActual' && n ? `${months} past month${months===1?'':'s'} not invoiced on ${n} deal${n===1?'':'s'}` : `${n} ${t.label}`;
       return `<span class="tchip ${n?'on':''}${off?' off':''}" title="${escAttr(off ? 'Probability calculator not installed on this database' : t.tip + (n ? ' — click for the deals' : ''))}"${n?` onclick="RPP.drill(0,null,null,null,'${t.key}')"`:''}>${off ? 'scores unavailable' : txt}</span>`;
     };
     el.style.display = '';
@@ -31547,30 +31691,34 @@ const RPP = (function () {
       allData['branches']      || apiGet('branches','select=*'),
       allData['stage_categories'] || apiGet('stage_categories','select=*'),   // the Secured chip folds in the fulfilment stages by category
     ]);
+    if (MOCK && streamsEmb.length && !streamsEmb.some(s => s.revenue_stream_months)) {   // the mock store does not embed: attach the months by hand
+      const ms = await apiGetAll('revenue_stream_months', 'select=*');
+      streamsEmb.forEach(s => { s.revenue_stream_months = ms.filter(m => +m.stream_id === +s.id); });
+    }
     allData['stage_categories']=stageCats;
     allData['organisations']=orgs; allData['people']=people; allData['regions']=regions;
     allData['stages']=stages; allData['service_major']=smaj; allData['service_sub']=ssub;
     allData['branches']=branches;
 
     // Flatten the embedded result back to the flat shapes the aggregation expects.
-    const streams = streamsEmb.map(s => ({ id: s.id, deal_id: s.deal_id, stream_type: s.stream_type }));
-    const streamToDeal = new Map(streams.map(s=>[+s.id, +s.deal_id]));
-    const months = [];
-    streamsEmb.forEach(s => (s.revenue_stream_months || []).forEach(m => months.push({ ...m, stream_id: s.id })));
-
+    // v7.10.112: ONE stream per deal, the one the deal page shows (revStreamPick: the fulfilment
+    // stream when it carries figures, else the opportunity stream) — was a first-non-null merge of
+    // every stream, which could mix an imported contract's months with a newer opportunity stream.
     const pick = (a,v)=> a!=null ? a : (v!=null ? +v : a);
+    const byDealStreams = new Map();
+    streamsEmb.forEach(s => { const did = +s.deal_id; if (!byDealStreams.has(did)) byDealStreams.set(did, []); byDealStreams.get(did).push({ id: +s.id, stream_type: s.stream_type, months: s.revenue_stream_months || [] }); });
     const byDeal = new Map();
-    months.forEach(m=>{
-      const dealId = streamToDeal.get(+m.stream_id); if (dealId==null) return;
-      let dm = byDeal.get(dealId); if (!dm){ dm = new Map(); byDeal.set(dealId, dm); }
-      const cur = dm.get(m.month) || {};
-      cur.oppRev = pick(cur.oppRev, m.opportunity_revenue);
-      cur.oppMar = pick(cur.oppMar, m.opportunity_margin);
-      cur.fulRev = pick(cur.fulRev, m.secured_revenue);
-      cur.fulMar = pick(cur.fulMar, m.secured_margin);
-      if (m.is_actual_revenue) cur.actRev = pick(cur.actRev, m.actual_revenue);
-      if (m.is_actual_margin)  cur.actMar = pick(cur.actMar, m.actual_margin);
-      dm.set(m.month, cur);
+    byDealStreams.forEach((list, dealId) => {
+      const st = revStreamPick(list); if (!st) return;
+      const dm = new Map(); byDeal.set(dealId, dm);
+      st.months.forEach(m => {
+        const cur = dm.get(m.month) || {};
+        cur.oppRev = pick(cur.oppRev, revMonthFig(m));
+        cur.oppMar = pick(cur.oppMar, revMonthMar(m));
+        if (m.is_actual_revenue) cur.actRev = pick(cur.actRev, m.actual_revenue);
+        if (m.is_actual_margin)  cur.actMar = pick(cur.actMar, m.actual_margin);
+        dm.set(m.month, cur);
+      });
     });
 
     const fySet = new Set([getCurrentFY()]);
@@ -31691,7 +31839,7 @@ const RPP = (function () {
   });
 
   return { render, toggleSecured, toggleUnsecured, setUnsMode, chipsChanged, setMetric, setGroup, toggleGroup, toggleAllGroups, drill, dealChanged, toggleTrust, toggleTargets, targetsChanged, toggleChart, setChartFY, toggleChartTable, chartMove, chartLeave, chartKey, fsOpen, fsPick, fsTake, toggleVariance, toggleDetail, toggleFY, pageFY, toggleLin,
-           cycleSort, openFilter, sortFromPopup, toggleValue, toggleSelectAll, clearFilter, clearAllFilters, closeFilter, filterPopupList };
+           cycleSort, openFilter, sortFromPopup, toggleValue, toggleSelectAll, clearFilter, clearAllFilters, closeFilter, filterPopupList, _fsMockTake: fsMockTake };
 })();
 
 // ── Deal Administration ───────────────────────────────────
