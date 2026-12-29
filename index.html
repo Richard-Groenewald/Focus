@@ -1049,7 +1049,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
     <button class="btn btn-primary" id="login-setpw-btn" style="display:none;width:100%;justify-content:center;padding:11px;" onclick="submitNewPassword()">Set Password</button>
     <div style="margin-top:8px;">
               <div class="env-label" style="font-size:13px;font-weight:800;letter-spacing:0.08em;color:var(--navy);"></div>
-              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.119 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
+              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.121 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
             </div>
     <!-- PWA install: hidden automatically when already running as the installed app -->
     <div id="pwa-install-wrap" style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px;">
@@ -1089,7 +1089,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
       </div>
       <div style="margin-top:8px;display:flex;flex-direction:column;gap:3px;align-items:flex-start;">
         <div class="env-label" style="font-size:10px;font-weight:800;letter-spacing:0.08em;color:rgba(255,255,255,0.7);"></div>
-        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.119 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
+        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.121 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
       </div>
     </div>
   </aside>
@@ -7274,6 +7274,7 @@ async function oppContractRefresh(secured) {
   S.loading = false;
   oppContractRender();
   oppScopeTabs();   // v7.10.107
+  try { if (await ctScopeRepairRows()) oppScopeTabs(); } catch (e) {}   // v7.10.121: rows seeded without shift rows take them from their document, once
 }
 function oppContractRender() {
   const box = document.getElementById('opp-contract');
@@ -7588,6 +7589,7 @@ async function oppScopeReload() {
     S.posts = posts; S.items = items; S.missing.scope = false;
   } catch (e) { if (ctIsMissingErr(e)) { S.posts = []; S.items = []; S.missing.scope = true; } else { showStatus('Could not read the contract posts: ' + e.message, 'error'); return; } }
   oppScopeTabs();
+  try { if (await ctScopeRepairRows()) oppScopeTabs(); } catch (e) {}
 }
 // Shows or hides the two tabs and draws them (called after the Contract tab's refresh and after every write).
 function oppScopeTabs() {
@@ -7612,10 +7614,37 @@ function ctDocShiftRows(p) { const r = Array.isArray(p.shift_rows) ? p.shift_row
 // issued document it came from, found by the quote post id.
 function ctPostShiftRows(p) {
   if (Array.isArray(p.shift_rows) && p.shift_rows.length) return p.shift_rows;
+  const q = ctDocPostFor(p);
+  return q ? ctDocShiftRows(q) : null;
+}
+// The issued document's post a contract row came from: by quote post id when the row has one; else (rows seeded
+// before v7.10.119 have neither shift rows nor a post id — Welgedacht's 10 on PROD) by heading + name + grade, then
+// by name alone when that is unambiguous. Hotfix v7.10.121.
+function ctDocPostFor(p) {
   const doc = p.source_doc_id ? ctDocById(p.source_doc_id) : null, pr = doc ? ctDocPricing(doc) : null;
-  if (!pr || !p.source_post_id) return null;
-  for (const g of (pr.groups || [])) { if (g.other) continue; for (const q of (g.posts || [])) { if (+(q.post_id || q.postId) === +p.source_post_id) return ctDocShiftRows(q); } }
-  return null;
+  if (!pr) return null;
+  const all = []; (pr.groups || []).forEach(g => { if (!g.other) (g.posts || []).forEach(q => all.push({ q, group: g.name || 'General' })); });
+  if (p.source_post_id) { const hit = all.find(x => +(x.q.post_id || x.q.postId) === +p.source_post_id); if (hit) return hit.q; }
+  const norm = v => String(v || '').trim().toLowerCase(), nm = norm(p.name), gr = norm(p.grade), gp = norm(p.group_name || 'General');
+  let c = all.filter(x => norm(x.q.name) === nm && norm(x.q.grade) === gr && norm(x.group) === gp);
+  if (c.length !== 1) c = all.filter(x => norm(x.q.name) === nm && norm(x.q.grade) === gr);
+  if (c.length !== 1) c = all.filter(x => norm(x.q.name) === nm);
+  return c.length === 1 ? c[0].q : null;
+}
+// Rows seeded before v7.10.119 (no shift rows, no quote post id) are completed once from their document, by someone
+// who may edit the contract: a silent PATCH of shift_rows and source_post_id, nothing else, so later variations
+// and the schedule read the row itself. Never a money field.
+async function ctScopeRepairRows() {
+  const S = _oppContract; if (!S || S.missing.scope || !oppContractMayEdit()) return false;
+  const todo = (S.posts || []).filter(p => p.status !== 'removed' && !(Array.isArray(p.shift_rows) && p.shift_rows.length) && p.source_doc_id);
+  let n = 0;
+  for (const p of todo) {
+    const q = ctDocPostFor(p); if (!q) continue;
+    const patch = {}; const sr = ctDocShiftRows(q); if (sr) patch.shift_rows = sr; const pid = q.post_id || q.postId; if (pid && !p.source_post_id) patch.source_post_id = pid;
+    if (!Object.keys(patch).length) continue;
+    try { await api('contract_posts', 'PATCH', patch, 'id=eq.' + p.id, { prefer: 'return=minimal', silent: true }); Object.assign(p, patch); n++; } catch (e) { /* read-only viewer or a lost connection: the schedule still draws from the document */ }
+  }
+  return n > 0;
 }
 // v7.10.119 (Richard 2026-12-29: "posts under contracts should be shown with shift schedule per post, like in quote
 // tool"): the quote tool's own per-post shift table (renderShiftTable's columns Weekdays · Saturdays · Sundays · PH,
