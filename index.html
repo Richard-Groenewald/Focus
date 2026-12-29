@@ -1051,7 +1051,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
     <button class="btn btn-primary" id="login-setpw-btn" style="display:none;width:100%;justify-content:center;padding:11px;" onclick="submitNewPassword()">Set Password</button>
     <div style="margin-top:8px;">
               <div class="env-label" style="font-size:13px;font-weight:800;letter-spacing:0.08em;color:var(--navy);"></div>
-              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.127 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
+              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.128 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
             </div>
     <!-- PWA install: hidden automatically when already running as the installed app -->
     <div id="pwa-install-wrap" style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px;">
@@ -1091,7 +1091,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
       </div>
       <div style="margin-top:8px;display:flex;flex-direction:column;gap:3px;align-items:flex-start;">
         <div class="env-label" style="font-size:10px;font-weight:800;letter-spacing:0.08em;color:rgba(255,255,255,0.7);"></div>
-        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.127 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
+        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.128 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
       </div>
     </div>
   </aside>
@@ -1113,6 +1113,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
         </div>
       </div>
       <div class="topbar-actions">
+        <span id="page-save-indicator" style="font-size:12px;font-weight:600;white-space:nowrap;align-self:center;"></span>
         <div id="view-filter-bar" style="display:flex;gap:6px;align-items:center;"></div>
         <button class="btn btn-primary" id="add-btn" onclick="openAddModal()">+ Add</button>
       </div>
@@ -1172,7 +1173,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
       <div id="opp-status-badge" style="font-size:12px;color:var(--text3);"></div>
       <button class="btn btn-secondary btn-sm" id="opp-revert-btn" style="display:none;" title="Undo every change made since you opened this deal" onclick="revertOpp()">↺ Revert changes</button>
       <button class="btn btn-secondary btn-sm" onmousedown="this._md=Date.now()" onclick="if(Date.now()-this._md<300)closeOppPage()">Close</button>
-      <button class="btn btn-primary" id="opp-save-btn" onclick="saveOpportunity()">Save</button>
+      <button class="btn btn-primary" id="opp-save-btn" onclick="saveOpportunity()" title="A new opportunity is created as a whole — from then on every change saves itself">Create opportunity</button>   <!-- v7.10.127 ONE SAVING RULE: shown on a NEW deal only (applyOppReadOnly) -->
     </div>
   </div>
 
@@ -1240,7 +1241,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
           <!-- Owner reassignment — shown only to users who can assign owners (managers/admin) -->
           <div class="form-group" id="opp-owner-reassign-wrap" style="display:none;">
             <label class="form-label">Owner</label>
-            <select id="opp-owner-reassign" class="form-control">
+            <select id="opp-owner-reassign" class="form-control" onchange="oppOwnerPicked(this.value)">
               <option value="">— unassigned —</option>
             </select>
             <div style="font-size:11px;color:var(--text3);margin-top:4px;">Reassign this deal to another owner.</div>
@@ -1252,7 +1253,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
                Probability % across the gap onto the Notes column). -->
           <div class="form-group" style="margin-bottom:10px;">
             <label class="form-label">Product/Service Type</label>
-            <select id="opp-service-sub-id" class="form-control" onchange="onOppServiceChange()">
+            <select id="opp-service-sub-id" class="form-control" onchange="oppServicePicked(this.value)">
               <option value="">— select —</option>
             </select>
             <input type="hidden" id="opp-service-major-id">
@@ -1309,7 +1310,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
             <!-- v7.10.55: the contract's Pastel account number (a secured deal only; oppApplyWording shows it) -->
             <div class="form-group" id="opp-pastel-wrap" style="display:none;margin-bottom:0;width:220px;">
               <label class="form-label">Pastel account no.</label>
-              <input type="text" id="opp-pastel-no" class="form-control" placeholder="e.g. XON001" oninput="_oppEventDirty = true" title="The Pastel customer account this contract is invoiced under">
+              <input type="text" id="opp-pastel-no" class="form-control" placeholder="e.g. XON001" title="The Pastel customer account this contract is invoiced under">
               <div style="font-size:11px;color:var(--text3);margin-top:3px;">Required on every contract — defaulted from the client at securing.</div>
             </div>
           </div>
@@ -2470,8 +2471,11 @@ function mockApi(table, method, body, params) {
   };
   if (method === 'POST') {
     const items = Array.isArray(body) ? body : [body];
+    // v7.10.127: on_conflict=<cols> (Prefer resolution=merge-duplicates) updates the row that already holds those values, as PostgREST does
+    const oc = ((params || '').split('&').find(kv => kv.startsWith('on_conflict=')) || '').slice('on_conflict='.length).split(',').filter(Boolean);
     const created = items.map(it => {
       const row = { ...it };
+      if (oc.length) { const hit = rows.find(r => oc.every(c => _mockLooseEq(r[c], row[c]))); if (hit) { Object.assign(hit, row, { updated_at: new Date().toISOString() }); return hit; } }
       if (row.id == null) row.id = _mockNextId(rows);
       if (!('created_at' in row)) row.created_at = new Date().toISOString();
       rows.push(row);
@@ -4636,10 +4640,58 @@ function navBackPaint() {
   b.title = prev && PAGES[prev] ? 'Back to ' + PAGES[prev].title : 'Back to the page you came from';
 }
 
+// ── v7.10.127: ONE SAVING RULE ──────────────────────────────────────────────
+// Richard 2026-12-29: "requiring save on some pages and not on others is confusing".
+// Every page now follows the lead and deal pages: whatever you type or pick saves by
+// itself and a small "Saved ✓" shows in the top bar; a change with consequences asks
+// once, at that moment; a pop-up window that adds or changes one whole thing keeps its
+// one button. These helpers carry the admin screens (Settings, Sign-in, Default views,
+// Dashboard admin, Campaign cadence, Milestone admin); the deal page has its own
+// (OPP_AUTOSAVE_FIELDS) and the lead page likewise.
+let _pageSaveFor = null;   // the page whose save the indicator reports — a save finishing after you left stays quiet
+function pageSaveIndicator(state, text) {
+  if (state === 'saving') _pageSaveFor = currentPage;
+  if (_pageSaveFor !== currentPage) return;
+  const el = document.getElementById('page-save-indicator'); if (!el) return;
+  const map = { saving: ['Saving…', 'var(--text3)'], saved: ['Saved ✓', '#16a34a'], held: ['Not saved yet', '#b45309'], error: ['Not saved', 'var(--red)'] };
+  const [t, c] = map[state] || ['', ''];
+  el.textContent = text || t; el.style.color = c;
+  el.title = (state === 'held' || state === 'error') ? (text || t) : '';
+}
+function pageSaveIndicatorReset() { _pageSaveFor = null; const el = document.getElementById('page-save-indicator'); if (el) { el.textContent = ''; el.title = ''; } }
+const _pageAutosave = {};   // key → { timer, fn, typing }: one pending save per key
+function _isTypingBox(el) {
+  return !!(el && (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !['checkbox', 'radio', 'button', 'submit', 'hidden', 'range', 'file', 'color'].includes(el.type))));
+}
+// Queue a page's save. Silent while editing, as on the deal page — the only sign is "Saved ✓"
+// once it is stored. A box still being typed in is never saved out from under the typing
+// (Richard 2026-08-27, lead form): the save waits for focus to leave it. Leaving the page
+// (showPage) or the browser flushes whatever is still pending.
+function pageAutosaveQueue(key, fn, ev) {
+  const slot = _pageAutosave[key] || (_pageAutosave[key] = {});
+  clearTimeout(slot.timer); slot.fn = fn;
+  slot.typing = !!(ev && ev.type === 'input' && _isTypingBox(ev.target));
+  _pageSaveFor = currentPage; pageSaveIndicator('');
+  slot.timer = setTimeout(() => pageAutosaveRun(key), slot.typing ? 1500 : 400);
+}
+function pageAutosaveRun(key, flush) {
+  const slot = _pageAutosave[key]; if (!slot || !slot.fn) return;
+  clearTimeout(slot.timer); slot.timer = null;
+  const ae = document.activeElement;
+  if (!flush && slot.typing && _isTypingBox(ae) && ae.closest('#content')) { slot.timer = setTimeout(() => pageAutosaveRun(key), 1000); return; }   // still typing — wait for the box to be left
+  const fn = slot.fn; slot.fn = null;
+  const fail = e => { pageSaveIndicator('error', 'Not saved: ' + ((e && e.message) || e)); };
+  try { const p = fn(); if (p && p.catch) p.catch(fail); } catch (e) { fail(e); }   // started now, not on a later tick: the page being left still holds its boxes
+}
+function pageAutosaveFlush() { Object.keys(_pageAutosave).forEach(k => pageAutosaveRun(k, true)); }
+window.addEventListener('beforeunload', pageAutosaveFlush);
+
 function showPage(page) {
   if (page === 'next_actions') page = 'activity_types';   // v7.10.13: the Next Actions page merged into Activity Types
   const cfg = PAGES[page];
   if (!cfg) return;
+  pageAutosaveFlush();                 // v7.10.127: a change still waiting on the page being left is stored now
+  pageSaveIndicatorReset();
   navHistoryPush(currentPage, page);   // v7.10.74: the page being left goes onto the Back history
   currentPage = page;
   navBackPaint();
@@ -6840,11 +6892,11 @@ function openDeliveryOwnerPrompt(mode) {
     ? (dflt ? 'Default for ' + fam + ': <strong>' + escHtml(_deliveryName(dflt)) + '</strong>.' : 'No default delivery owner is set for <strong>' + escHtml(fam) + '</strong> — Site Admin → Settings → Delivery owners.')
     : 'The deal has no service family, so there is no default to offer.';
   showModal(`
-    <div class="modal-overlay" onmousedown="if(event.target===this)this._md=Date.now()" onclick="if(event.target===this&&Date.now()-this._md<300)closeModal()">
+    <div class="modal-overlay" onmousedown="if(event.target===this)this._md=Date.now()" onclick="if(event.target===this&&Date.now()-this._md<300)oppGateCancel()">
       <div class="modal" style="width:520px;">
         <div class="modal-header">
           <div class="modal-title">${mode === 'set' ? 'Delivery owner' : 'Who owns delivery?'}</div>
-          <button class="modal-close" onclick="closeModal()">×</button>
+          <button class="modal-close" onclick="oppGateCancel()">×</button>
         </div>
         <div class="modal-body">
           <div style="font-size:13px;color:var(--text2);margin-bottom:12px;line-height:1.5;">${mode === 'set' ? '' : 'Securing hands this deal to the person who owns its delivery. The sales owner stays as is — the pipeline, targets and reports keep the deal under them.<br>'}${note}</div>
@@ -6858,7 +6910,7 @@ function openDeliveryOwnerPrompt(mode) {
           </div>
         </div>
         <div class="modal-footer">
-          <button class="btn btn-secondary" onclick="closeModal()">Cancel</button>
+          <button class="btn btn-secondary" onclick="oppGateCancel()">Cancel</button>
           <button class="btn btn-primary" onclick="confirmDeliveryOwner('${mode}')">${mode === 'set' ? 'Save' : 'Secure →'}</button>
         </div>
       </div>
@@ -6867,7 +6919,13 @@ function openDeliveryOwnerPrompt(mode) {
 async function confirmDeliveryOwner(mode) {
   const v = +((document.getElementById('delivery-owner-pick') || {}).value || 0) || null;
   closeModal();
-  if (mode !== 'set') { _oppDeliveryPick = v; saveOpportunity(); return; }
+  if (mode !== 'set') {
+    _oppDeliveryPick = v;
+    const r = _oppGateResolve; _oppGateResolve = null;   // v7.10.127: an existing deal's securing awaits the answer (oppSecureCommit)
+    if (r) { r(v); return; }
+    saveOpportunity();   // a new deal secured at creation resumes Create
+    return;
+  }
   const prev = oppData.delivery_owner_id || null;
   if ((prev || null) === v) return;
   try {
@@ -6897,25 +6955,6 @@ const PASTEL_MISSING_MSG = 'The Pastel number on a contract needs sql/add_deal_p
 function pastelReady(deal) { return !!MOCK || !!(deal && 'pastel_account_no' in deal); }
 function pastelBoxValue() { return String((document.getElementById('opp-pastel-no') || {}).value || '').trim(); }
 function orgPastelNo(orgId) { const o = (allData['organisations'] || []).find(x => +x.id === +orgId); return o ? String(o.account_no || '').trim() : ''; }
-async function saveDeliveryTerms() {
-  const order = (document.getElementById('opp-order-date-general') || {}).value || null;
-  const start = (document.getElementById('opp-start-date-general') || {}).value || null;
-  const derr = checkDatesOrder(order, start); if (derr) { showStatus(derr, 'error'); return; }
-  const payload = { order_date: order, start_date: start, notes: document.getElementById('opp-notes').value || null, ext_notes: document.getElementById('opp-ext-notes').value || null };
-  if (pastelReady(oppData)) {   // v7.10.55
-    const pn = pastelBoxValue();
-    if (!pn) { showStatus('Every contract must carry a Pastel account number', 'error'); document.getElementById('opp-pastel-no').focus(); return; }
-    payload.pastel_account_no = pn;
-  }
-  try {
-    const r = await api('deals', 'PATCH', payload, 'id=eq.' + oppData.id + '&select=*');
-    Object.assign(oppData, (r && r[0]) || payload);
-    _oppDirtyFields.clear(); _oppEventDirty = false; _oppAutoSavedAny = true;
-    showStatus('Contract terms saved');
-    await closeOppPage({ force: true });
-    if (currentPage === 'opportunities') await renderOpportunitiesPage(); else await loadTable(currentPage);
-  } catch (e) { showStatus('Save failed: ' + e.message, 'error'); }
-}
 // The Collaborators tab's Delegate modal: the areas and an optional end date on one collaborator row.
 function openDelegateModal(idx) {
   const c = oppCollaborators[idx]; if (!c) return;
@@ -8244,7 +8283,7 @@ function _oppClearFields() {
 async function openNewOpportunity() {
   // Fully reset all state
   resetOppDirty();
-  _oppAsOpened = null;   // nothing to revert to — a new deal exists only on Save
+  _oppAsOpened = null; _oppMonthsAsOpened = null;   // nothing to revert to — a new deal exists only once Created
   oppData = {};
   oppMonths = {}; oppStream = null;
   oppRevLocked = false;
@@ -8320,9 +8359,10 @@ async function openOpportunity(id, adminMode = false) {
     oppMonths = {}; oppStream = null;
     _oppClearFields();   // nothing from the previous deal may linger in a box this deal leaves empty
     oppScoreReset();
-    // Revert baseline: the autosave columns exactly as the database holds them now.
+    // Revert baseline: the autosaved columns (and the stage) exactly as the database holds them now.
     _oppAsOpened = {};
-    for (const f of Object.values(OPP_AUTOSAVE_FIELDS)) _oppAsOpened[f.col] = oppData[f.col] ?? null;
+    for (const c of OPP_REVERT_COLS) if (c in oppData) _oppAsOpened[c] = oppData[c] ?? null;
+    _oppMonthsAsOpened = null;
 
     // Contracted-forecast lock: secured deals are read-only until a senior-approved re-forecast.
     // On the Deal Administration page (dealAdminMode) the lock is lifted so secured deals can be edited.
@@ -8350,6 +8390,8 @@ async function openOpportunity(id, adminMode = false) {
     months.forEach(m => {
       oppMonths[m.month] = { revenue: revMonthFig(m), margin: revMonthMar(m), actual: m.is_actual_revenue ? (m.actual_revenue != null ? +m.actual_revenue : null) : null, isActual: !!m.is_actual_revenue };
     });
+    _oppMonthsAsOpened = {};   // v7.10.127: the grid's revert baseline
+    months.forEach(m => { _oppMonthsAsOpened[m.month] = { revenue: revMonthFig(m) || 0, margin: revMonthMar(m) || 0 }; });
     oppIdentRefresh();   // before the page shows: never the previous deal's client / name / type
     document.getElementById('opp-page-title').textContent = 'Edit Opportunity';
     document.getElementById('opp-page').classList.add('active');
@@ -8396,29 +8438,55 @@ async function openOpportunity(id, adminMode = false) {
   }
 }
 
-// ── Deal form field-level autosave (v7.9.03) ─────────────────────────────────
+// ── Deal form field-level autosave (v7.9.03 · v7.10.127 ONE SAVING RULE) ────────
 // Plain attributes save themselves, like the lead form — but per FIELD, never
 // the full form: only columns the user actually touched are PATCHed, so a
 // populate failure can never null an untouched column (the lesson of the
 // nine-instance lead org-wipe class, applied from birth here).
-// Everything event-ful stays behind the explicit Save button: stage (securing
-// runs the legal-name gate + secured process), client, service, margin (it
-// cascades into stream month margins), owner, revenue months, collaborators,
-// contacts, and the Lost package.
+// v7.10.127 (Richard 2026-12-29 18:17 SAST: "requiring save on some pages and not on others is
+// confusing"): the page's Save button is gone for an existing deal. EVERY box saves itself — the
+// two dates on either tab, site, region, branch, margin, the Pastel number and the Lost details
+// joined the six fields of v7.9.03; a revenue month saves when its cell is left (oppMonthSave); a
+// collaborator is written when added or removed. The picks with consequences ask ONCE, at that
+// moment, saying what happens, and then write: the stage to Secured or Lost (oppStagePicked),
+// the service type (oppServicePicked → rsgServiceChanged), the owner (oppOwnerPicked). A NEW
+// deal is the one exception: it is created as a whole by the Create button (saveOpportunity) and
+// autosave takes over from then on. Revert stays, and now covers every autosaved column and the
+// months; a confirmed pick re-baselines itself and is not undone by it.
 const OPP_AUTOSAVE_FIELDS = {
   'opp-name':        { col: 'name',        read: el => el.value.trim() },
   'opp-probability': { col: 'probability', read: el => el.value !== '' ? +el.value : null },
   'opp-order-date':  { col: 'order_date',  read: el => el.value || null },
   'opp-start-date':  { col: 'start_date',  read: el => el.value || null },
+  'opp-order-date-general': { col: 'order_date', read: el => el.value || null },   // v7.10.127: the General tab's copies (rsgSyncOrderDate / rsgSyncStartDate mirror them)
+  'opp-start-date-general': { col: 'start_date', read: el => el.value || null },
   'opp-notes':       { col: 'notes',       read: el => el.value || null },
   'opp-ext-notes':   { col: 'ext_notes',   read: el => el.value || null },
+  // v7.10.127: the rest of the page's plain boxes
+  'opp-site-id':     { col: 'site_id',     read: el => +el.value || null },
+  'opp-region-id':   { col: 'region_id',   read: el => +el.value || null },
+  'opp-branch-id':   { col: 'branch_id',   read: el => +el.value || null },
+  'opp-margin-pct':  { col: 'margin_pct',  read: el => el.value !== '' ? +el.value : null },
+  'opp-pastel-no':   { col: 'pastel_account_no', read: el => el.value.trim() || null, when: () => pastelReady(oppData) },
+  'opp-lost-date':   { col: 'lost_date',   read: el => el.value || null },
+  'opp-lost-to':     { col: 'lost_to',     read: el => el.value.trim() || null },
+  'opp-lost-reason': { col: 'lost_reason', read: el => el.value || null },
+  'opp-lost-notes':  { col: 'lost_notes',  read: el => el.value || null },
 };
+// The picks that ask first and write in their own handlers — never through the field autosave.
+const OPP_STRUCTURAL_IDS = ['opp-stage-id', 'opp-service-sub-id', 'opp-owner-reassign', 'opp-org-id', 'rsg-service-sub'];
+// What Revert puts back: every autosaved column plus the stage (a plain stage move is undone; a confirmed
+// securing / lost marking / service type / owner change re-baselines itself and stays).
+const OPP_REVERT_COLS = [...new Set(Object.values(OPP_AUTOSAVE_FIELDS).map(f => f.col))].concat(['stage_id']);
 let _oppDirtyFields = new Set();    // autosavable fields edited since last flush
-let _oppEventDirty = false;         // structural edits pending — need explicit Save
+let _oppEventDirty = false;         // a NEW deal has edits — it exists only once Created (the close guard asks)
 let _oppAutoSaveTimer = null;
 let _oppAutoSavePromise = null;     // in-flight PATCH, awaited by flush/revert
-let _oppAsOpened = null;            // as-opened values of the autosave columns (revert baseline)
+let _oppAsOpened = null;            // as-opened values of OPP_REVERT_COLS (revert baseline)
+let _oppMonthsAsOpened = null;      // as-opened revenue / margin per month (the grid's revert baseline)
 let _oppAutoSavedAny = false;       // a register-visible column (name, order date, probability, stage) changed on the server while this deal was open — autosave, suspend-on-open or restore
+let _oppRedrawFull = false;         // v7.10.127: the owner changed — the register beneath is re-fetched on Back, not patched
+let _oppLastSaveNote = '';          // the last "not saved until…" note shown, so a box that cannot save yet nags once
 
 function setOppSaveIndicator(state) {
   const el = document.getElementById('opp-save-indicator');
@@ -8434,6 +8502,8 @@ function resetOppDirty() {
   _oppDirtyFields.clear();
   _oppEventDirty = false;
   _oppAutoSavedAny = false;
+  _oppRedrawFull = false;
+  _oppLastSaveNote = '';
   setOppSaveIndicator('');
   if (window._oppGuardsAttached) return;
   const page = document.getElementById('opp-page');
@@ -8452,21 +8522,21 @@ function resetOppDirty() {
 function _oppMarkDirty(e) {
   const t = e.target;
   if (oppReadOnly || !t || !t.closest) return;
-  if (t.closest('.modal-overlay')) return;           // shared modals save through their own flows
+  if (t.closest('.modal-overlay') && !t.closest('#rsg-modal')) return;   // shared modals save through their own flows; the generator's static modal is part of this page (v7.10.127)
   if (t.closest('#opp-tab-engagement')) return;      // engagements save through the li-* modal
   if (t.closest('#proposal-builder-root')) return;   // the quote tool saves its own quotes
-  if (OPP_AUTOSAVE_FIELDS[t.id] && oppData.id) {
-    _oppDirtyFields.add(t.id);
-    // Autosave is silent — no "unsaved"/"saving" chatter while editing. The only
-    // indicator shown is "Saved" after a successful save (lead-form idiom).
-    setOppSaveIndicator('');
-    clearTimeout(_oppAutoSaveTimer);
-    _oppAutoSaveTimer = setTimeout(oppAutoSaveNow, 1500);
-  } else {
-    // Structural field (any deal) or any edit on a not-yet-created deal:
-    // commits only through Save — the close guard offers the choice.
-    _oppEventDirty = true;
-  }
+  if (t.closest('#opp-tab-contract') || t.closest('#opp-tab-posts') || t.closest('#opp-tab-items')) return;   // the contract tabs' own modals (v7.10.106 / v7.10.107)
+  if (t.closest('#rev-grid-wrap')) return;           // v7.10.127: a month saves itself when its cell is left (onRevBlur → oppMonthSave)
+  if (!oppData.id) { _oppEventDirty = true; return; }   // a new deal: everything commits through Create
+  if (OPP_STRUCTURAL_IDS.includes(t.id)) return;     // v7.10.127: stage, service type and owner ask and write in their own handlers
+  if (!OPP_AUTOSAVE_FIELDS[t.id]) return;            // the generator's base amount / months / escalation are not stored on the deal
+  _oppDirtyFields.add(t.id);
+  if (t.id === 'opp-region-id') _oppDirtyFields.add('opp-branch-id');   // syncBranchToRegion moved the branch programmatically — no event of its own
+  // Autosave is silent — no "unsaved"/"saving" chatter while editing. The only
+  // indicator shown is "Saved" after a successful save (lead-form idiom).
+  setOppSaveIndicator('');
+  clearTimeout(_oppAutoSaveTimer);
+  _oppAutoSaveTimer = setTimeout(oppAutoSaveNow, 1500);
 }
 
 // PATCH only the touched fields whose value actually differs from the loaded row.
@@ -8493,14 +8563,30 @@ async function oppAutoSaveNow(opts) {
       return true;
     }
   }
-  const payload = {}, sent = {};
+  const payload = {}, held = [];
   for (const id of Array.from(_oppDirtyFields)) {
     const f = OPP_AUTOSAVE_FIELDS[id], el = document.getElementById(id);
     if (!f || !el) { _oppDirtyFields.delete(id); continue; }
+    if (f.when && !f.when()) { _oppDirtyFields.delete(id); continue; }   // a column this database does not have yet
     const v = f.read(el);
-    if (id === 'opp-name' && !v) continue;   // name is required: a blank never autosaves (Save validates)
+    if (id === 'opp-name' && !v) { held.push('The deal name is required'); continue; }   // a blank never saves; the box stays dirty until a name is typed
     if (String(v ?? '') === String(oppData[f.col] ?? '')) { _oppDirtyFields.delete(id); continue; }
-    payload[f.col] = v; sent[id] = v;
+    payload[f.col] = v;
+  }
+  // v7.10.127: the rules Save used to enforce, applied as the boxes are left. A box that breaks one
+  // stays dirty and is said once ("… — not saved until it is fixed"); the rest of the payload goes.
+  if ('order_date' in payload || 'start_date' in payload) {
+    const od = 'order_date' in payload ? payload.order_date : (oppData.order_date || null);
+    const sd = 'start_date' in payload ? payload.start_date : (oppData.start_date || null);
+    const derr = checkDatesOrder(od, sd);
+    if (derr) { delete payload.order_date; delete payload.start_date; held.push(derr); }
+  }
+  if ('pastel_account_no' in payload && !payload.pastel_account_no && dealIsSecuredStage(oppData.stage_id)) {
+    delete payload.pastel_account_no; held.push('Every contract must carry a Pastel account number');
+  }
+  if (held.length) {
+    const note = held[0] + ' — not saved until it is fixed';
+    if (note !== _oppLastSaveNote) { _oppLastSaveNote = note; showStatus(note, 'error'); }
   }
   if (!Object.keys(payload).length) return true;
   const doSave = (async () => {
@@ -8513,14 +8599,18 @@ async function oppAutoSaveNow(opts) {
   try { await doSave; } catch (e) { ok = false; if (opts.flush) showStatus('Autosave failed: ' + e.message, 'error'); }
   _oppAutoSavePromise = null;
   if (ok) {
+    if (!held.length) _oppLastSaveNote = '';
     // A column the registers draw changed on the server: the row beneath the page is stale (bug #78).
-    if (['name', 'order_date', 'probability'].some(c => c in payload)) _oppAutoSavedAny = true;
-    for (const [id, v] of Object.entries(sent)) {
+    if (['name', 'order_date', 'probability', 'stage_id'].some(c => c in payload)) _oppAutoSavedAny = true;
+    for (const id of Array.from(_oppDirtyFields)) {
       const f = OPP_AUTOSAVE_FIELDS[id], el = document.getElementById(id);
+      if (!f || !(f.col in payload)) continue;
       // Clear only if the user hasn't typed further while the PATCH was on the wire.
-      if (el && f && String(f.read(el) ?? '') === String(v ?? '')) _oppDirtyFields.delete(id);
+      if (el && String(f.read(el) ?? '') === String(payload[f.col] ?? '')) _oppDirtyFields.delete(id);
     }
     setOppSaveIndicator('saved');
+    if ('margin_pct' in payload) oppMonthsResaveMargins();            // v7.10.127: the month margins follow the deal's margin (Save used to rewrite them)
+    if ('start_date' in payload) oppOfferRestoreOnStart(payload.start_date);   // v7.10.127: a suspended deal given a workable start date is offered its stage back (was asked on Save)
     if (_oppDirtyFields.size) _oppAutoSaveTimer = setTimeout(oppAutoSaveNow, 800);
   } else {
     setOppSaveIndicator('');
@@ -8530,14 +8620,283 @@ async function oppAutoSaveNow(opts) {
   return ok;
 }
 
+// A confirmed pick (securing, lost, service type, owner) is an event, not an edit: it moves the revert baseline
+// with it, so Revert leaves it standing.
+function oppRebaseline(cols) {
+  if (!_oppAsOpened) return;
+  (cols || OPP_REVERT_COLS).forEach(c => { if (c in oppData) _oppAsOpened[c] = oppData[c] ?? null; });
+}
+
+// v7.10.127: a suspended deal whose start date was just moved into the future — offered its stage back, as Save did.
+async function oppOfferRestoreOnStart(startDate) {
+  if (!oppData.id || !dealIsSuspended(oppData) || !startDate || !(String(startDate) > _today())) return;
+  const from = (allData['stages'] || []).find(s => +s.id === +oppData.suspended_from_stage_id);
+  const ok = await confirmDialog({ title: 'Restore opportunity?', confirmLabel: 'Restore',
+    message: 'The start date is now ' + startDate + '. Restore to ' + (from ? from.name : 'the prior stage') + ' at ' + (oppData.suspended_probability ?? 0) + '% probability?' });
+  if (!ok) return;
+  const payload = { stage_id: from ? +from.id : oppData.stage_id, probability: oppData.suspended_probability ?? 0, suspended_from_stage_id: null, suspended_probability: null, suspended_at: null };
+  try {
+    const rows = await api('deals', 'PATCH', payload, 'id=eq.' + oppData.id + '&select=*');
+    Object.assign(oppData, (rows && rows[0]) || payload);
+    const id = oppData.id, admin = dealAdminMode;
+    await openOpportunity(id, admin);
+    _oppAutoSavedAny = true;   // the reopen's resetOppDirty cleared it; the register row beneath is stale until Back redraws it
+    showStatus('Restored to ' + (from ? from.name : 'the prior stage'));
+  } catch (e) { showStatus('Could not restore: ' + e.message, 'error'); }
+}
+
+// ── v7.10.127: the revenue grid saves itself ──────────────────────────────────────────────────
+// A month is written when its cell is left (onRevBlur); Auto-Populate writes every month it generated; a
+// margin change rewrites the month margins. oppStream.months mirrors what the database holds, so a cell
+// left unchanged costs no request.
+async function oppEnsureStream() {
+  if (oppStream && oppStream.id) return;
+  const have = await apiGet('revenue_streams', 'deal_id=eq.' + oppData.id + '&stream_type=eq.opportunity&select=id,stream_type,locked');
+  const s = have[0] || (await api('revenue_streams', 'POST', { deal_id: oppData.id, stream_type: 'opportunity', locked: false }, 'select=id,stream_type,locked'))[0];
+  oppStream = Object.assign({ months: [] }, s);
+}
+async function oppMonthUpsert(payload) {
+  // ONE upsert on UNIQUE(stream_id, month); a database that refuses it gets the lookup path.
+  try { await api('revenue_stream_months', 'POST', [payload], 'on_conflict=stream_id,month', { prefer: 'resolution=merge-duplicates,return=minimal' }); return; }
+  catch (e) { console.warn('Month upsert failed (' + e.message + ') — saving by lookup'); }
+  const existing = await apiGet('revenue_stream_months', 'stream_id=eq.' + payload.stream_id + '&month=eq.' + payload.month + '&select=id');
+  if (existing.length) await api('revenue_stream_months', 'PATCH', payload, 'id=eq.' + existing[0].id, { prefer: 'return=minimal' });
+  else await api('revenue_stream_months', 'POST', payload, '', { prefer: 'return=minimal' });
+}
+function oppMonthLabel(month) { try { return ppDate(month + '-01').replace(/^\d+ /, ''); } catch (e) { return month; } }
+async function oppMonthSave(month) {
+  if (!oppData || !oppData.id || oppReadOnly || oppRevLocked || !/^\d{4}-\d{2}$/.test(String(month))) return;
+  const val = Math.round((+(oppMonths[month] && oppMonths[month].revenue) || 0) * 100) / 100;
+  const row = oppStream ? (oppStream.months || []).find(m => m.month === month) : null;
+  const saved = row ? (revMonthFig(row) || 0) : 0;
+  if (Math.abs(val - saved) < 0.005) return;
+  const margin = Math.round(val * oppMarginPct()) / 100;
+  try {
+    await oppEnsureStream();
+    const onFul = oppStream.stream_type === 'fulfilment';   // v7.10.112: an imported contract's months carry both figure columns
+    const payload = Object.assign({ stream_id: oppStream.id, month, opportunity_revenue: val, opportunity_margin: margin }, onFul ? { secured_revenue: val, secured_margin: margin } : {});
+    await oppMonthUpsert(payload);
+    if (row) Object.assign(row, payload); else (oppStream.months = oppStream.months || []).push(payload);
+    (oppMonths[month] = oppMonths[month] || {}).margin = margin;
+    setOppSaveIndicator('saved');
+  } catch (e) { showStatus(oppMonthLabel(month) + ' was not saved: ' + e.message, 'error'); }
+}
+// After saveRevenueStream (Auto-Populate, a margin change): the mirror and the margins follow what was written.
+async function oppMonthsSyncRows() {
+  if (!oppData || !oppData.id) return;
+  try { await oppEnsureStream(); } catch (e) { return; }
+  const mp = oppMarginPct(), onFul = oppStream.stream_type === 'fulfilment';
+  oppStream.months = oppStream.months || [];
+  Object.entries(oppMonths).forEach(([month, v]) => {
+    if (!(+v.revenue > 0)) return;
+    const margin = Math.round(+v.revenue * mp) / 100; v.margin = margin;
+    const w = Object.assign({ stream_id: oppStream.id, month, opportunity_revenue: +v.revenue, opportunity_margin: margin }, onFul ? { secured_revenue: +v.revenue, secured_margin: margin } : {});
+    const row = oppStream.months.find(m => m.month === month);
+    if (row) Object.assign(row, w); else oppStream.months.push(w);
+  });
+}
+async function oppMonthsResaveMargins() {
+  if (!oppData || !oppData.id || oppRevLocked) return;
+  if (!Object.values(oppMonths).some(m => +(m && m.revenue) > 0)) return;
+  try { await saveRevenueStream(oppData.id); await oppMonthsSyncRows(); recalcGrid(); }
+  catch (e) { showStatus('The margin was saved, but the month margins were not updated: ' + e.message, 'error'); }
+}
+// Revert's share of the grid: every month back to its opening revenue and margin (a month added since goes to 0).
+async function oppMonthsRevert() {
+  if (!_oppMonthsAsOpened || oppRevLocked || !oppData || !oppData.id) return;
+  const months = new Set([...Object.keys(_oppMonthsAsOpened), ...Object.keys(oppMonths)]);
+  const writes = [];
+  for (const m of months) {
+    if (!/^\d{4}-\d{2}$/.test(m)) continue;
+    const was = _oppMonthsAsOpened[m] || { revenue: 0, margin: 0 }, now = oppMonths[m] || { revenue: 0, margin: 0 };
+    if (Math.abs((+was.revenue || 0) - (+now.revenue || 0)) < 0.005 && Math.abs((+was.margin || 0) - (+now.margin || 0)) < 0.005) continue;
+    writes.push({ month: m, revenue: +was.revenue || 0, margin: +was.margin || 0 });
+  }
+  if (!writes.length) return;
+  await oppEnsureStream();
+  const onFul = oppStream.stream_type === 'fulfilment';
+  for (const w of writes) await oppMonthUpsert(Object.assign({ stream_id: oppStream.id, month: w.month, opportunity_revenue: w.revenue, opportunity_margin: w.margin }, onFul ? { secured_revenue: w.revenue, secured_margin: w.margin } : {}));
+}
+
+// ── v7.10.127: the picks with consequences — asked once, then written ─────────────────────────
+// The securing gates as awaitable steps. The two modals keep their resume-through-saveOpportunity
+// behaviour for a NEW deal secured at creation; when a resolver is waiting they answer it instead.
+let _oppGateResolve = null;
+function oppGateCancel() { closeModal(); const r = _oppGateResolve; _oppGateResolve = null; if (r) r(undefined); }
+function oppLegalNameGate(org) { return new Promise(res => { _oppGateResolve = res; openSecureLegalNamePrompt(org); }); }
+function oppDeliveryGate() { return new Promise(res => { _oppGateResolve = res; openDeliveryOwnerPrompt('secure'); }); }
+
+let _oppStageBusy = false;
+// The stage select changed by hand on an existing deal (called from onOppStageChange(true), after the
+// probability box took the stage's figure). Secured and Lost ask first; any other move writes at once.
+async function oppStagePicked() {
+  const sel = document.getElementById('opp-stage-id');
+  if (!sel || !oppData.id || oppReadOnly) return;
+  const stageId = +sel.value || null, prevStageId = +oppData.stage_id || null;
+  if (!stageId || stageId === prevStageId) return;
+  const probEl = document.getElementById('opp-probability');
+  const revert = () => {
+    sel.value = prevStageId || '';
+    if (probEl) { probEl.value = oppData.probability ?? ''; if (oppData.probability != null) probEl.dataset.userSet = '1'; else delete probEl.dataset.userSet; }
+    onOppStageChange();
+  };
+  if (_oppStageBusy) { revert(); return; }
+  const stage = (allData['stages'] || []).find(s => +s.id === stageId);
+  const stageName = stage ? stage.name : 'the new stage';
+  const dealName = oppData.name ? '"' + oppData.name + '"' : 'This deal';
+  _oppStageBusy = true; sel.disabled = true;
+  try {
+    const SECURED_STAGE_ID = 5;
+    if (stageId === SECURED_STAGE_ID && prevStageId !== SECURED_STAGE_ID) {
+      const org = (allData['organisations'] || []).find(o => +o.id === +oppData.org_id);
+      const kind = dealRevenueType(oppData) === 'project' ? 'project' : 'contract';
+      const ok = await confirmDialog({ title: 'Secure this deal?', confirmLabel: 'Secure →',
+        message: dealName + ' moves to Secured now:\n• probability goes to 100% and the forecast is locked\n• ' + (org ? org.name : 'the client') + ' becomes an active client\n• you choose who owns delivery\n\nFrom then on it is a ' + kind + '. Only Deal Administration can move it back.' });
+      if (!ok) { revert(); return; }
+      await oppSecureCommit(stageId, prevStageId, revert);
+      return;
+    }
+    if (!!stage && String(stage.name || '').trim().toLowerCase() === 'lost') {
+      const ok = await confirmDialog({ title: 'Mark as lost?', confirmLabel: 'Mark as lost', danger: true,
+        message: dealName + ' leaves the open pipeline: probability goes to 0 and its forecast stops counting. The Lost tab opens for the date, who won and why.' });
+      if (!ok) { revert(); return; }
+      await oppStageWrite(stageId, prevStageId, 0, stageName);
+      oppRebaseline(['stage_id', 'probability']);
+      switchOppTab('lost', document.getElementById('lost-tab'));
+      showStatus('Marked as lost — fill in the Lost tab');
+      return;
+    }
+    const prob = probEl && probEl.value !== '' ? +probEl.value : null;
+    await oppStageWrite(stageId, prevStageId, prob, stageName);
+    showStatus('Stage: ' + stageName + (prob != null ? ' · probability ' + prob + '%' : ''));
+  } catch (e) { showStatus('The stage was not saved: ' + e.message, 'error'); revert(); }
+  finally { _oppStageBusy = false; sel.disabled = oppLevel !== 'full'; }
+}
+// The plain stage write: stage + probability in one PATCH; a stage picked by hand off Suspended LIFTS the
+// suspension (v7.10.18) — the columns are cleared and one engagement says where it went.
+async function oppStageWrite(stageId, prevStageId, prob, stageName) {
+  const payload = { stage_id: stageId, probability: prob };
+  let liftedTo = null;
+  if (oppData.suspended_at) {
+    const susp = _stageByName('Suspended');
+    if (!susp || stageId !== +susp.id) { payload.suspended_from_stage_id = null; payload.suspended_probability = null; payload.suspended_at = null; liftedTo = stageName; }
+  }
+  const rows = await api('deals', 'PATCH', payload, 'id=eq.' + oppData.id + '&select=*');
+  Object.assign(oppData, (rows && rows[0]) || payload);
+  _oppAutoSavedAny = true; setOppSaveIndicator('saved');
+  if (liftedTo) {
+    const banner = document.getElementById('opp-suspended-banner'); if (banner) banner.style.display = 'none';
+    try {
+      await api('engagements', 'POST', { deal_id: oppData.id, engagement_date: _today(), engagement_type: 'Suspension lifted', notes: 'Suspension lifted by ' + (currentUser.name || 'the owner') + ': moved to ' + liftedTo + (dealIsSecuredStage(oppData.stage_id) ? ' — now a ' + dealStateOf(oppData).label.toLowerCase() : '') + '.', next_action_done: true, created_by: currentUser.personId }, '', { prefer: 'return=minimal' });
+      loadEngagements(oppData.id);
+    } catch (e) { console.warn('suspension-lifted engagement:', e.message); }
+  }
+  oppScoreRefresh(); oppIdentRefresh();
+}
+// Securing, confirmed: the three gates (legal name, delivery owner, Pastel number), then the one PATCH and
+// the secured process — exactly what Save did for a stage moved to Secured — and the page reloads as the
+// contract. Any gate cancelled puts the stage select back.
+async function oppSecureCommit(stageId, prevStageId, revert) {
+  const orgId = +oppData.org_id || null;
+  const org = (allData['organisations'] || []).find(o => +o.id === orgId);
+  // Gate 1 (v7.8.82): contracts are signed with the registered legal entity.
+  if (org && !String(org.legal_name || '').trim()) { const v = await oppLegalNameGate(org); if (v === undefined) { revert(); return; } }
+  // Gate 2 (v7.10.51): who owns delivery — the family's default offered.
+  let pick;
+  if (deliveryOwnerReady(oppData) && 'delivery_owner_id' in oppData) { pick = await oppDeliveryGate(); if (pick === undefined) { revert(); return; } }
+  // Gate 3 (v7.10.55): the Pastel account number — the box, else the client's, else ask.
+  let pastel = pastelBoxValue() || orgPastelNo(orgId);
+  if (pastelReady(oppData) && !pastel) {
+    const pn = await promptDialog({ title: 'Pastel account number', message: 'Every contract must carry a Pastel account number, and ' + (org ? org.name : 'the client') + ' has none on record. Enter the number to secure — it is saved on the contract and on the client.', placeholder: 'e.g. XON001', confirmLabel: 'Secure →' });
+    if (pn === null) { revert(); return; }
+    pastel = String(pn).trim();
+    if (!pastel) { showStatus('A Pastel account number is required to secure', 'error'); revert(); return; }
+    const box = document.getElementById('opp-pastel-no'); if (box) box.value = pastel;
+    try { await api('organisations', 'PATCH', { account_no: pastel }, 'id=eq.' + orgId); if (org) org.account_no = pastel; } catch (e) { console.warn('client account_no:', e.message); }
+  }
+  const payload = { stage_id: stageId, probability: 100 };   // securing locks probability at 100% (v7.9.36)
+  if (pastelReady(oppData)) payload.pastel_account_no = pastel;
+  if (pick !== undefined && deliveryOwnerReady(oppData)) { payload.delivery_owner_id = pick || null; payload.delivery_handover_at = pick ? new Date().toISOString() : null; }
+  if (oppData.suspended_at) { payload.suspended_from_stage_id = null; payload.suspended_probability = null; payload.suspended_at = null; }
+  startBusy('Securing…');
+  try {
+    await oppAutoSaveNow({ flush: true });   // nothing typed is left behind the securing write
+    const rows = await api('deals', 'PATCH', payload, 'id=eq.' + oppData.id + '&select=*');
+    const deal = (rows && rows[0]) || Object.assign({}, oppData, payload);
+    Object.assign(oppData, deal);
+    await saveRevenueStream(deal.id);   // the forecast as it stands, before runSecuredProcess locks it (the months already saved themselves; this is the safety net)
+    await runSecuredProcess(deal, prevStageId);
+    if (pick) await logDeliveryHandover(deal, pick, null);
+    else if (deliveryOwnerReady(oppData)) showStatus('Secured with no delivery owner yet — set one from the deal header', 'error');
+    await maybeOfferExtensionProspect(deal, prevStageId);
+    const kind = dealRevenueType(deal) === 'project' ? 'project' : 'contract';
+    await openOpportunity(deal.id, dealAdminMode);   // the page becomes the contract: Contract tab, lock, edit level
+    _oppAutoSavedAny = true;   // the reopen's resetOppDirty cleared it — the register row beneath is stale until Back redraws it
+    showStatus('Secured — this is now a ' + kind, 'success');
+  } catch (e) { showStatus('Could not secure: ' + e.message, 'error'); revert(); }
+  finally { stopBusy(); }
+}
+
+// The service type picked on the General tab. A new deal takes it straight away (Create commits it); an
+// existing deal goes through rsgServiceChanged — the one place that asks ("Clear stream and change" when
+// months exist, a plain "Change?" otherwise) and then writes (oppServiceCommit).
+async function oppServicePicked(v) {
+  const sel = document.getElementById('opp-service-sub-id'); if (!sel) return;
+  if (!oppData.id) { onOppServiceChange(); return; }
+  const before = oppData.service_sub_id != null ? String(oppData.service_sub_id) : '';
+  if (!v) { sel.value = before; return; }   // a deal keeps a service type once it has one
+  sel.value = before;   // rsgServiceChanged judges the change against the saved type, asks, and applies it (or leaves it)
+  await rsgServiceChanged(v);
+}
+async function oppServiceCommit(subId) {
+  const sub = (allData['service_sub_all'] || []).find(s => +s.id === +subId);
+  const payload = { service_sub_id: +subId || null, service_major_id: sub ? +sub.major_id : null, margin_pct: oppMarginPct() };
+  try {
+    const rows = await api('deals', 'PATCH', payload, 'id=eq.' + oppData.id + '&select=*');
+    Object.assign(oppData, (rows && rows[0]) || payload);
+    oppRebaseline(['service_sub_id', 'service_major_id', 'margin_pct']);
+    _oppAutoSavedAny = true; setOppSaveIndicator('saved');
+    await oppMonthsResaveMargins();
+    oppIdentRefresh();
+  } catch (e) {
+    showStatus('The service type was not saved: ' + e.message, 'error');
+    const sel = document.getElementById('opp-service-sub-id');
+    if (sel) { sel.value = oppData.service_sub_id != null ? String(oppData.service_sub_id) : ''; onOppServiceChange(); rsgRefresh(); }
+  }
+}
+
+// The owner reassigned by a manager: asked once (the deal leaves one list for another), then written, with
+// deal_collaborators.is_owner kept consistent as Save did.
+async function oppOwnerPicked(v) {
+  const sel = document.getElementById('opp-owner-reassign'); if (!sel || !oppData.id) return;
+  const prev = oppData.owner_id != null ? String(oppData.owner_id) : '';
+  const newId = +v || null;
+  if (String(newId || '') === prev) return;
+  if (!newId) { sel.value = prev; showStatus('A deal must have an owner', 'error'); return; }
+  const nameOf = id => { const p = (allData['people'] || []).find(x => +x.id === +id); return p ? [p.first_name, p.last_name].filter(Boolean).join(' ') : 'the new owner'; };
+  const ok = await confirmDialog({ title: 'Reassign this deal?', confirmLabel: 'Reassign',
+    message: (oppData.name ? '"' + oppData.name + '"' : 'This deal') + ' moves to ' + nameOf(newId) + ': it leaves ' + (prev ? nameOf(prev) + '\'s' : 'the current owner\'s') + ' list, and ' + nameOf(newId) + ' owns it for the pipeline, targets and reports.' });
+  if (!ok) { sel.value = prev; return; }
+  try {
+    const rows = await api('deals', 'PATCH', { owner_id: newId }, 'id=eq.' + oppData.id + '&select=*');
+    Object.assign(oppData, (rows && rows[0]) || { owner_id: newId });
+    await syncDealOwnerCollaborator(oppData.id, newId);
+    await loadCollaborators(oppData.id);
+    await displayOwner();
+    _oppAutoSavedAny = true; _oppRedrawFull = true; setOppSaveIndicator('saved');
+    showStatus('Owner: ' + nameOf(newId));
+  } catch (e) { sel.value = prev; showStatus('The owner was not changed: ' + e.message, 'error'); }
+}
+
 // Undo every change made since the deal was opened: PATCH the autosaved columns
-// back to their as-opened values, then reload the form clean (which also throws
-// away any unsaved structural edits). Mirror of the lead form's Revert.
+// back to their as-opened values, put the revenue months back, then reload the form clean.
+// Mirror of the lead form's Revert. A confirmed pick along the way (securing, lost, service
+// type, owner) re-baselined itself and stays.
 async function revertOpp() {
   if (oppReadOnly || !oppData.id) return;
   const confirmed = await confirmDialog({
     title: 'Revert changes',
-    message: 'Revert every change made since you opened this deal? Autosaved edits go back to their opening values, and unsaved stage/structural edits are discarded.',
+    message: 'Revert every change made since you opened this deal? What you typed or picked goes back to its opening value — the boxes on every tab and the revenue months. A change you confirmed along the way (securing, marking it lost, the service type, the owner) stays.',
     confirmLabel: 'Revert', danger: true });
   if (!confirmed) return;
   clearTimeout(_oppAutoSaveTimer);
@@ -8547,18 +8906,23 @@ async function revertOpp() {
   try {
     const payload = {};
     if (_oppAsOpened) {
-      for (const f of Object.values(OPP_AUTOSAVE_FIELDS)) {
-        if (String(_oppAsOpened[f.col] ?? '') !== String(oppData[f.col] ?? '')) payload[f.col] = _oppAsOpened[f.col];
+      for (const c of OPP_REVERT_COLS) {
+        if (!(c in _oppAsOpened)) continue;
+        if (String(_oppAsOpened[c] ?? '') !== String(oppData[c] ?? '')) payload[c] = _oppAsOpened[c];
       }
     }
-    if (Object.keys(payload).length) await api('deals', 'PATCH', payload, 'id=eq.' + oppData.id);
+    if (Object.keys(payload).length) { await api('deals', 'PATCH', payload, 'id=eq.' + oppData.id); Object.assign(oppData, payload); }
+    let monthErr = null;
+    try { await oppMonthsRevert(); } catch (e) { monthErr = e; }
     // The score answers go back with the probability. The deal row is already reverted, so a failure
     // here must not skip the reload: the form is re-read from what the database holds either way.
     let scoreErr = null;
     try { await oppScoreRevert(); } catch (e) { scoreErr = e; }
     const id = oppData.id, admin = dealAdminMode;
     await openOpportunity(id, admin);
+    _oppAutoSavedAny = true;
     if (scoreErr) showStatus('Reverted, but the answers behind the score could not be put back: ' + scoreErr.message, 'error');
+    else if (monthErr) showStatus('Reverted, but the revenue months could not all be put back: ' + monthErr.message, 'error');
     else showStatus('Reverted to opening state');
   } catch (e) { showStatus('Revert failed: ' + e.message, 'error'); }
   finally { stopBusy(); }
@@ -8576,11 +8940,11 @@ async function closeOppPage(opts) {
       const ok = await oppAutoSaveNow({ flush: true });
       if (!ok) return false;   // save failed: stay, the error toast is showing
     }
-    if (_oppEventDirty) {
+    if (_oppEventDirty && !oppData.id) {   // v7.10.127: only a NEW deal has uncommitted edits — it exists once Created
       const discard = await confirmDialog({
-        title: 'Unsaved changes',
-        message: 'Some of your changes (stage, client, service, margin, revenue months, collaborators or contacts) only commit when you Save. Discard them?',
-        confirmLabel: 'Discard & close', cancelLabel: 'Keep editing', danger: true });
+        title: 'Opportunity not created',
+        message: 'This opportunity has not been created yet. Discard it, or stay and press Create opportunity?',
+        confirmLabel: 'Discard', cancelLabel: 'Stay', danger: true });
       if (!discard) return false;
     }
   }
@@ -8592,7 +8956,8 @@ async function closeOppPage(opts) {
   // as-opened values (bug #78's "went out again and it remained on 75%"). Save re-renders for
   // itself (force); a plain Back/Close redraws the register the way closeLeadPage does.
   const redraw = !opts.force && _oppAutoSavedAny;
-  _oppAutoSavedAny = false;
+  const full = _oppRedrawFull;   // v7.10.127: the owner changed — the row may belong under another chip or person now
+  _oppAutoSavedAny = false; _oppRedrawFull = false;
   if (redraw && currentPage === 'revenue_pipeline') RPP.dealChanged(oppData);   // v7.10.01: a deal opened from the pipeline
   else if (redraw && (currentPage === 'opportunities' || currentPage === 'deal_administration')) {
     // Client-only repaint, the way toggleLineage and the column sorts already redraw this
@@ -8605,7 +8970,7 @@ async function closeOppPage(opts) {
     // Opportunities: look in the whole scoped set — the deal may sit under a chip that is switched off,
     // and its stage may have changed while it was open (v7.9.96).
     const pool = currentPage === 'opportunities' && _oppsPage ? _oppsPage.scoped : (s && Array.isArray(s.rows) ? s.rows : null);
-    const r = pool ? pool.find(d => +d.id === +oppData.id) : null;
+    const r = pool && !full ? pool.find(d => +d.id === +oppData.id) : null;
     if (r) {
       for (const c of ['name', 'order_date', 'probability', 'stage_id']) r[c] = oppData[c];
       if (currentPage === 'opportunities') oppsApplyChips(); else _renderTable(currentPage);
@@ -8663,13 +9028,13 @@ function applyOppReadOnly(level, why) {
     if (el.classList.contains('rev-actual')) el.disabled = !oppActualsCan();   // v7.10.112: the Invoiced row has its own right
   });
 
-  // Core Save is only available with full edit rights (v7.10.51: or the delivery 'terms' area).
+  // v7.10.127 ONE SAVING RULE: the only button is Create, on a new deal; an existing deal saves as you go.
   const saveBtn = document.getElementById('opp-save-btn');
-  if (saveBtn) saveBtn.style.display = (level === 'full' || terms) ? '' : 'none';
+  if (saveBtn) saveBtn.style.display = (level === 'full' && !oppData.id) ? '' : 'none';
 
-  // Revert follows Save, and only exists once there is a saved state to go back to.
+  // Revert exists once there is a saved state to go back to — for whoever may edit (the delivery terms holder too).
   const revertBtn = document.getElementById('opp-revert-btn');
-  if (revertBtn) revertBtn.style.display = (level === 'full' && oppData.id) ? '' : 'none';
+  if (revertBtn) revertBtn.style.display = ((level === 'full' || terms) && oppData.id) ? '' : 'none';
 
   // Files follow the same rule as Log Engagement (v7.9.82).
   oppFilesLevel = level;
@@ -8962,6 +9327,7 @@ function onOppStageChange(userTriggered) {
     }
   }
   oppScoreRefresh();
+  if (userTriggered && oppData && oppData.id) oppStagePicked();   // v7.10.127: Secured / Lost ask first; any other move writes at once
 }
 
 function showProbHint() {
@@ -9209,13 +9575,7 @@ async function oppScoreApply() {
   if (has && el && !el.disabled) {
     el.value = String(sc.final);
     const stage = oppScoreStage();
-    if (oppData.id && stage && +stage.id !== +oppData.stage_id) {
-      // The stage on the form is not saved yet: the figure was scored against it, so it commits WITH
-      // it, on Save — never autosaved on its own against the stage the database still holds.
-      onProbabilityInput();
-      _oppEventDirty = true;
-      showStatus('Probability set to ' + el.value + '% from the score — it saves with the new stage');
-    } else {
+    {   // v7.10.127: the stage on the form is always the saved one (a hand-picked stage writes at once), so the figure saves now
       el.dispatchEvent(new Event('input', { bubbles: true }));
       if (oppData.id) oppAutoSaveNow({ flush: true });
       showStatus('Probability set to ' + el.value + '% from the score');
@@ -14787,7 +15147,7 @@ async function rsgServiceChanged(v) {
     if (!ok) { document.getElementById('rsg-service-sub').value = before; return; }
   }
   if (gen) { gen.value = v; onOppServiceChange(); }
-  _oppEventDirty = true;   // a programmatic select change fires no event; the new service type commits only through Save
+  if (oppData && oppData.id) await oppServiceCommit(v);   // v7.10.127: written now (service type, family and the new default margin); a new deal's is committed by Create
   document.getElementById('opp-margin-pct').value = rsgDefaultMargin(rsgServiceSub());   // the new type's one default (rsgDefaultMargin) — onOppServiceChange set it already; restated for the modal path
   document.getElementById('opp-escalation').value = '';
   rsgRefresh();
@@ -14860,11 +15220,11 @@ async function rsgAutoPopulate() {
   if (rule && (margin < +rule.min_margin_pct || margin > +rule.max_margin_pct)) { showStatus('Margin ' + margin + '% is outside the rule (' + (+rule.min_margin_pct) + '–' + (+rule.max_margin_pct) + '%)', 'error'); return; }
   marginEl.value = margin;
   autoPopulateGrid();
-  // The generated months and the probability decided below commit only through Save.
-  // Nothing in this modal reaches _oppMarkDirty (it sits inside a .modal-overlay) and the
-  // grid/probability writes are programmatic, so mark the structural-edit flag here: Back
-  // or Close then asks "Discard & close / Keep editing" instead of dropping the stream silently.
-  _oppEventDirty = true;
+  // v7.10.127: the generated months are written now (one upsert; a new deal's wait for Create).
+  if (oppData && oppData.id) {
+    try { await saveRevenueStream(oppData.id); await oppMonthsSyncRows(); setOppSaveIndicator('saved'); }
+    catch (e) { showStatus('The stream was generated but not saved: ' + e.message, 'error'); }
+  } else _oppEventDirty = true;
   // The cap (settings.rsg_probability_cap): a generated stream is an early estimate,
   // never a forecast. A blank probability, or an untouched stage default (no userSet),
   // takes the cap outright as v7.9.45 intended. A probability the user typed or the
@@ -14886,6 +15246,7 @@ async function rsgAutoPopulate() {
     else probNote = ', probability kept at ' + cur + '%';
   }
   oppScoreRefresh();   // the cap may have rewritten the box: the Scored / Typed line is derived from it
+  if (oppData && oppData.id && probEl && String(probEl.value) !== String(oppData.probability ?? '')) { _oppDirtyFields.add('opp-probability'); oppAutoSaveNow({ flush: true }); }   // v7.10.127: the cap's figure saves with the stream
   updateRevTotals();
   const tcv = document.getElementById('rev-tcv')?.textContent || '';
   showStatus('Stream generated at ' + margin + '% margin — TCV ' + tcv + probNote, 'success');
@@ -25817,6 +26178,7 @@ function onRevBlur(month) {
   const raw = (el.value || '').replace(/[^0-9.]/g, '');
   const val = parseFloat(raw);
   el.value = val && val > 0 ? Math.round(val).toLocaleString('en-US') : '';
+  oppMonthSave(month);   // v7.10.127: written now when it changed (nothing waits for a Save)
 }
 
 function recalcGrid() {
@@ -26271,14 +26633,11 @@ function _preselectLookupInner(selectId, idField, textField, record) {
 }
 
 async function saveOpportunity() {
-  // v7.10.51: a delivery editor on a secured deal saves the contract terms only.
-  if (oppData.id && oppLevel === 'delivery') { if (deliveryCan('terms')) await saveDeliveryTerms(); else showStatus('You do not hold the contract terms of this deal.', 'error'); return; }
-  // Defensive: Save is hidden unless the user has full edit rights, but refuse
-  // cleanly if saveOpportunity() is reached for an existing deal the user can't edit.
-  if (oppData.id && !canEditRecord(oppData)) {
-    showStatus('You do not have permission to edit this deal.', 'error');
-    return;
-  }
+  // v7.10.127 ONE SAVING RULE: an existing deal saves itself box by box (oppAutoSaveNow, oppStagePicked,
+  // oppServicePicked, oppOwnerPicked, oppMonthSave, the collaborator and contact modals). This is the
+  // Create step of a NEW deal — the one time the form commits as a whole, with the securing gates
+  // resuming it when a deal is secured at creation.
+  if (oppData.id) { showStatus('Every change on this deal saves itself — there is nothing to save.'); return; }
   const name = document.getElementById('opp-name').value.trim();
   const orgId = document.getElementById('opp-org-id').value;
   const stageId = document.getElementById('opp-stage-id').value;
@@ -26551,11 +26910,11 @@ async function runSecuredProcess(deal, prevStageId) {
 // then resumes the interrupted saveOpportunity() — the gate now passes.
 function openSecureLegalNamePrompt(org) {
   showModal(`
-    <div class="modal-overlay" onmousedown="if(event.target===this)this._md=Date.now()" onclick="if(event.target===this&&Date.now()-this._md<300)closeModal()">
+    <div class="modal-overlay" onmousedown="if(event.target===this)this._md=Date.now()" onclick="if(event.target===this&&Date.now()-this._md<300)oppGateCancel()">
       <div class="modal" style="width:520px;">
         <div class="modal-header">
           <div class="modal-title">Formal name needed to secure</div>
-          <button class="modal-close" onclick="closeModal()">×</button>
+          <button class="modal-close" onclick="oppGateCancel()">×</button>
         </div>
         <div class="modal-body">
           <div style="font-size:13px;color:var(--text2);margin-bottom:12px;">Contracts are signed with the registered legal entity, and <strong>${cEsc(org.name)}</strong> doesn't have one on record yet. Capture it to secure this deal — it is saved on the organisation itself.</div>
@@ -26565,7 +26924,7 @@ function openSecureLegalNamePrompt(org) {
           </div>
         </div>
         <div class="modal-footer">
-          <button class="btn btn-secondary" onclick="closeModal()">Cancel</button>
+          <button class="btn btn-secondary" onclick="oppGateCancel()">Cancel</button>
           <button class="btn btn-primary" onclick="confirmSecureLegalName(${org.id})">Save &amp; secure →</button>
         </div>
       </div>
@@ -26581,7 +26940,9 @@ async function confirmSecureLegalName(orgId) {
     const org = (allData['organisations'] || []).find(o => +o.id === +orgId);
     if (org) org.legal_name = val;
     closeModal();
-    saveOpportunity();
+    const r = _oppGateResolve; _oppGateResolve = null;   // v7.10.127: an existing deal's securing awaits the answer (oppSecureCommit)
+    if (r) { r(val); return; }
+    saveOpportunity();   // a new deal secured at creation resumes Create
   } catch (e) { showStatus('Could not save the legal name: ' + e.message, 'error'); }
 }
 
@@ -27619,7 +27980,14 @@ function renderCollaborators() {
   }).join('');
 }
 
-function removeCollaborator(idx) {
+async function removeCollaborator(idx) {
+  const c = oppCollaborators[idx]; if (!c) return;
+  if (oppData.id && c.id) {   // v7.10.127: deleted now — a removed row used to vanish from the list and come back on the next open (nothing ever deleted it)
+    if (!await confirmDialog({ title: 'Remove collaborator', message: 'Remove ' + c.name + ' from this ' + oppKindWord() + '?', confirmLabel: 'Remove', danger: true })) return;
+    try { await api('deal_collaborators', 'DELETE', null, 'id=eq.' + c.id); }
+    catch (e) { showStatus('Could not remove: ' + e.message, 'error'); return; }
+    setOppSaveIndicator('saved');
+  }
   oppCollaborators.splice(idx, 1);
   renderCollaborators();
 }
@@ -27771,8 +28139,9 @@ async function confirmAddCollaborator(team) {
     isNew: true,
     team: delivery ? 'delivery' : 'presales',   // v7.10.54
   };
-  // v7.10.51: a delivery editor has no full Save, so the row is written at once (v7.10.54: a team member always).
-  if ((oppLevel === 'delivery' || delivery) && oppData.id) {
+  // v7.10.51: a delivery editor's row was written at once (v7.10.54: a team member's always); v7.10.127: every deal's is —
+  // the pre-sales rows no longer wait for a Save (a new deal's wait for Create: saveCollaborators).
+  if (oppData.id) {
     try {
       const body = { deal_id: oppData.id, person_id: row.personId, role, is_owner: false };
       if (!_teamMissing) body.team = row.team;
@@ -27783,6 +28152,7 @@ async function confirmAddCollaborator(team) {
   oppCollaborators.push(row);
   renderCollaborators();
   closeModal();
+  if (oppData.id) setOppSaveIndicator('saved');
   showStatus(delivery ? 'Team member added — Delegate… to give them areas' : 'Collaborator added');
 }
 
@@ -27944,7 +28314,15 @@ async function saveNewCollaborator(forEngagement) {
       await _liRestoreForm(snap);
       showStatus(name + ' created and added to engagement');
     } else {
-      oppCollaborators.push({ personId: person.id, name, role, isOwner: false, isNew: true });
+      const row = { personId: person.id, name, role, isOwner: false, isNew: true };
+      if (oppData.id) {   // v7.10.127: written now — only a new deal's collaborators wait for Create
+        const body = { deal_id: oppData.id, person_id: person.id, role, is_owner: false };
+        if (!_teamMissing) body.team = 'presales';
+        const r = await api('deal_collaborators', 'POST', body, 'select=id');
+        row.id = r && r[0] ? r[0].id : null; delete row.isNew; row.team = 'presales';
+        setOppSaveIndicator('saved');
+      }
+      oppCollaborators.push(row);
       renderCollaborators();
       closeModal();
       showStatus(name + ' created and added');
@@ -29124,48 +29502,49 @@ function signinPolicyPaint() {
     <div class="form-row-3">
       <div class="form-group">
         <label class="form-label">Authenticator code</label>
-        <select id="signin-code-required" class="form-control">
+        <select id="signin-code-required" class="form-control" onchange="signinPolicySave({ auto: true })">
           <option value="false" ${p.codeRequired ? '' : 'selected'}>Not asked</option>
           <option value="true" ${p.codeRequired ? 'selected' : ''}>Required on every regular sign-in</option>
         </select>
       </div>
       <div class="form-group">
         <label class="form-label">Trust a device for (days)</label>
-        <input type="number" id="signin-trust-days" class="form-control" min="0" max="365" step="1" value="${+p.trustDays || 0}">
+        <input type="number" id="signin-trust-days" class="form-control" min="0" max="365" step="1" value="${+p.trustDays || 0}" onchange="signinPolicySave({ auto: true })">
         <div style="font-size:11px;color:var(--text3);margin-top:4px;">A person may tick "trust this device" so the code is not asked again there for this long. 0 = always ask.</div>
       </div>
-      <div class="form-group" style="display:flex;align-items:flex-end;">
-        <button class="btn btn-primary btn-sm" onclick="signinPolicySave()">Save sign-in settings</button>
-      </div>
+      <div class="form-group" style="display:flex;align-items:flex-end;font-size:11px;color:var(--text3);line-height:1.4;">Saves when changed. Switching the code on or off asks first.</div>
     </div>`;
 }
-async function signinPolicySave() {
+async function signinPolicySave(opts) {   // v7.10.127: runs on change — no Save button; a switch of the code rule still asks first
+  opts = opts || {};
+  if (!document.getElementById('signin-code-required') || !document.getElementById('signin-trust-days')) return;   // the page is gone (a focused box removed with it fires change)
   const want = document.getElementById('signin-code-required')?.value === 'true';
   const days = Math.round(Number(document.getElementById('signin-trust-days')?.value));
-  if (!(days >= 0 && days <= 365)) { showStatus('Trusted days must be between 0 and 365', 'error'); return; }
+  if (!(days >= 0 && days <= 365)) { pageSaveIndicator('held', 'Trusted days must be 0 to 365 — not saved'); showStatus('Trusted days must be between 0 and 365', 'error'); return; }
   const was = !!(_signinPolicy && _signinPolicy.codeRequired);
+  if (want === was && days === (+(_signinPolicy && _signinPolicy.trustDays) || 0)) { pageSaveIndicator('saved'); return; }   // back to what is stored
   if (want && !was) {
     const sure = await confirmDialog({ title: 'Require the authenticator code',
       message: 'From now on every regular sign-in asks for a 6-digit code.\n\nEach person sets up their authenticator app at their next sign-in, using their password. Until a person has done so, their password alone still gets them to that set-up step, so have everyone sign in soon.\n\nMake sure a second Admin sets theirs up too: an Admin who loses their phone needs another Admin to reset it.',
       confirmLabel: 'Require the code' });
-    if (!sure) return;
+    if (!sure) { signinPolicyPaint(); return; }   // the pick goes back to what is stored
   }
   if (!want && was) {
     const sure = await confirmDialog({ title: 'Stop asking for the code',
       message: 'The regular sign-in will be username and password only. Authenticators already set up are kept, and are used again if this is switched back on.',
       confirmLabel: 'Stop asking', danger: true });
-    if (!sure) return;
+    if (!sure) { signinPolicyPaint(); return; }
   }
-  startBusy('Saving\u2026');
+  pageSaveIndicator('saving');
   try {
     const r = await authCall({ action: 'policy-set', codeRequired: want, trustDays: days });
-    if (!r || !r.ok) { showStatus('Not saved: ' + ((r && (r.error || r.message)) || 'not allowed'), 'error'); return; }
+    if (!r || !r.ok) { const why = (r && (r.error || r.message)) || 'not allowed'; pageSaveIndicator('error', 'Not saved: ' + why); showStatus('Not saved: ' + why, 'error'); signinPolicyPaint(); return; }
     _signinPolicy = { codeRequired: !!r.codeRequired, trustDays: +r.trustDays };
     signinPolicyPaint();
-    showStatus('Sign-in settings saved');
+    pageSaveIndicator('saved');
   } catch (e) {
-    showStatus('Not saved: could not reach the server', 'error');
-  } finally { stopBusy(); }
+    pageSaveIndicator('error', 'Not saved: could not reach the server'); showStatus('Not saved: could not reach the server', 'error');
+  }
 }
 
 async function openMasqueradeModal() {
@@ -29550,23 +29929,26 @@ function _dvPaint() {
   body.innerHTML = '<tr><td style="padding:0;border:none;"><div style="padding:2px 0 24px;max-width:1100px;">' +
     '<div style="font-size:12px;color:var(--text3);margin-bottom:14px;line-height:1.5;">Tick the stage and type chips that start switched on when a user opens the page. ' +
       'A role follows <strong>Everyone</strong> until it is given its own setting; a user holding several roles with their own settings sees everything any of them shows. ' +
-      'Users can switch chips on and off as they work; every sign-in starts again from this default.</div>' +
-    VIEW_PAGES.map(card).join('') +
-    '<button class="btn btn-primary" onclick="saveDefaultViews()">Save default views</button></div></td></tr>';
+      'Users can switch chips on and off as they work; every sign-in starts again from this default. ' +
+      'Your ticks save as you make them and apply from each user\'s next sign-in.</div>' +
+    VIEW_PAGES.map(card).join('') + '</div></td></tr>';
 }
 function _dvSet(page, rowKey, kind, key, on) {
   const d = _dvDraft && _dvDraft[page]; if (!d) return;
   const row = rowKey === 'everyone' ? d.everyone : d.roles[rowKey];
   if (row) row[kind][key] = !!on;
   if (rowKey === 'everyone') _dvPaint();   // the roles that follow Everyone show its ticks
+  pageAutosaveQueue('default_views', () => saveDefaultViews({ auto: true }));   // v7.10.127: a tick saves itself
 }
 function _dvOwn(page, roleId, on) {
   const d = _dvDraft && _dvDraft[page], e = d && d.roles[roleId]; if (!e) return;
   e.own = !!on;
   if (on) { e.stages = Object.assign({}, d.everyone.stages); e.types = Object.assign({}, d.everyone.types); }   // starts from Everyone's ticks
   _dvPaint();
+  pageAutosaveQueue('default_views', () => saveDefaultViews({ auto: true }));   // v7.10.127
 }
-async function saveDefaultViews() {
+async function saveDefaultViews(opts) {   // v7.10.127: runs from each tick — no Save button
+  opts = opts || {};
   if (!_dvDraft) return;
   const some = o => Object.values(o).some(Boolean), out = {};
   for (const [page, title] of VIEW_PAGES) {
@@ -29578,17 +29960,19 @@ async function saveDefaultViews() {
       bad = bad || check(r.name, e);
       roles[r.id] = { stages: e.stages, types: e.types };
     });
-    if (bad) { showStatus(bad, 'error'); return; }
+    if (bad) { pageSaveIndicator('held', bad + ' — not saved yet'); return; }
     out[page] = { everyone: { stages: d.everyone.stages, types: d.everyone.types }, roles };
   }
   const value = JSON.stringify(out);
+  if (value === appSettings['register_view_defaults']) { pageSaveIndicator('saved'); return; }   // back to what is stored
+  pageSaveIndicator('saving');
   try {
     const rows = await api('settings', 'PATCH', { value, updated_at: new Date().toISOString() }, 'key=eq.register_view_defaults&select=key');
     if (!rows || !rows.length) await api('settings', 'POST', { key: 'register_view_defaults', value }, '');
     appSettings['register_view_defaults'] = value;
     viewChipsResetSession();   // the administrator sees the new default at once; everyone else from their next sign-in
-    showStatus('Default views saved — they apply from each user\'s next sign-in');
-  } catch (e) { showStatus('Could not save: ' + e.message, 'error'); }
+    pageSaveIndicator('saved');
+  } catch (e) { pageSaveIndicator('error', 'Not saved: ' + e.message); showStatus('Could not save: ' + e.message, 'error'); }
 }
 
 // ── Site Admin → Settings → Targets (v7.10.05) ──────────────────────────────────────────────────
@@ -31422,7 +31806,7 @@ async function renderDashboardAdmin() {
     <tr style="border-top:1px solid var(--border);">
       <td style="padding:10px 14px;font-weight:600;white-space:nowrap;">${cEsc(r.name)}</td>
       ${keys.map(k => `<td style="padding:10px 12px;text-align:center;">
-        <input type="checkbox" class="dash-adm-cb" data-role="${cEsc(r.name)}" data-widget="${k}" ${effective(r.name).includes(k) ? 'checked' : ''} style="cursor:pointer;">
+        <input type="checkbox" class="dash-adm-cb" data-role="${cEsc(r.name)}" data-widget="${k}" ${effective(r.name).includes(k) ? 'checked' : ''} style="cursor:pointer;" onchange="pageAutosaveQueue('dashboard_admin', () => saveDashboardAdmin({ auto: true }))">
       </td>`).join('')}
     </tr>`).join('');
   body.innerHTML = `<tr><td style="padding:0;border:none;">
@@ -31430,7 +31814,7 @@ async function renderDashboardAdmin() {
       <div style="font-size:12px;color:var(--text3);margin-bottom:14px;">
         Tick the categories each role sees on its dashboard. A user with several roles sees the union of their roles' categories.
         Widgets appear in the column order below — this is the BASE layout; users can drag-reorder their own dashboard,
-        and may hide cards they do not want (<em>Cards</em>); the <em>Reset layout</em> button returns them to this base with every card shown. Changes apply the next time a user opens their dashboard.
+        and may hide cards they do not want (<em>Cards</em>); the <em>Reset layout</em> button returns them to this base with every card shown. Ticks save as you make them and apply the next time a user opens their dashboard.
       </div>
       <div class="card" style="padding:0;overflow-x:auto;">
         <table style="width:100%;border-collapse:collapse;font-size:13px;">
@@ -31441,13 +31825,11 @@ async function renderDashboardAdmin() {
           <tbody>${rows}</tbody>
         </table>
       </div>
-      <div style="margin-top:14px;">
-        <button class="btn btn-primary" onclick="saveDashboardAdmin()">Save dashboard configuration</button>
-      </div>
     </div></td></tr>`;
 }
 
-async function saveDashboardAdmin() {
+async function saveDashboardAdmin(opts) {   // v7.10.127: runs from each tick — no Save button
+  opts = opts || {};
   const cfg = {};
   document.querySelectorAll('.dash-adm-cb').forEach(cb => {
     const rn = cb.dataset.role;
@@ -31455,17 +31837,16 @@ async function saveDashboardAdmin() {
     if (cb.checked) cfg[rn].push(cb.dataset.widget);
   });
   const json = JSON.stringify(cfg);
-  startBusy('Saving dashboard configuration…');
+  if (json === appSettings['dashboard_role_widgets']) { pageSaveIndicator('saved'); return; }   // back to what is stored
+  pageSaveIndicator('saving');
   try {
     // Upsert: the settings row may not exist yet on a given environment.
     const res = await api('settings', 'PATCH', { value: json, updated_at: new Date().toISOString() }, 'key=eq.dashboard_role_widgets&select=key');
     if (!res || !res.length) await api('settings', 'POST', { key: 'dashboard_role_widgets', value: json }, '');
     appSettings['dashboard_role_widgets'] = json;
-    showStatus('Dashboard configuration saved');
+    pageSaveIndicator('saved');
   } catch (e) {
-    showStatus('Could not save: ' + e.message, 'error');
-  } finally {
-    stopBusy();
+    pageSaveIndicator('error', 'Not saved: ' + e.message); showStatus('Could not save: ' + e.message, 'error');
   }
 }
 
@@ -31592,25 +31973,23 @@ async function renderMilestoneAdmin() {
   const groups = allData['milestone_groups'] || [];
   const types = allData['milestone_types'] || [];
   const areaTicks = g => MIL_AREAS.map(a => `<label style="display:inline-flex;align-items:center;gap:4px;font-size:11px;margin-right:8px;cursor:pointer;">
-      <input type="checkbox" class="mg-area" data-id="${+g.id}" data-area="${a}" ${Array.isArray(g.areas) && g.areas.includes(a) ? 'checked' : ''} style="margin:0;">${a}</label>`).join('');
+      <input type="checkbox" class="mg-area" data-id="${+g.id}" data-area="${a}" ${Array.isArray(g.areas) && g.areas.includes(a) ? 'checked' : ''} style="margin:0;" onchange="milestoneRowTouched('milestone_groups',${+g.id},event)">${a}</label>`).join('');
   const gRows = groups.map(g => `
     <tr style="border-top:1px solid var(--border);">
-      <td style="padding:8px 12px;"><input type="text" class="form-control" id="mg-name-${+g.id}" value="${cEsc(g.name)}" style="height:30px;min-width:160px;"></td>
+      <td style="padding:8px 12px;"><input type="text" class="form-control" id="mg-name-${+g.id}" value="${cEsc(g.name)}" style="height:30px;min-width:160px;" oninput="milestoneRowTouched('milestone_groups',${+g.id},event)" onchange="milestoneRowTouched('milestone_groups',${+g.id},event)"></td>
       <td style="padding:8px 12px;white-space:nowrap;">${areaTicks(g)}</td>
-      <td style="padding:8px 12px;text-align:center;"><input type="checkbox" id="mg-active-${+g.id}" ${g.active !== false ? 'checked' : ''}></td>
-      <td style="padding:8px 12px;text-align:center;"><input type="number" class="form-control" id="mg-sort-${+g.id}" value="${+g.sort_order || 0}" style="height:30px;width:70px;"></td>
+      <td style="padding:8px 12px;text-align:center;"><input type="checkbox" id="mg-active-${+g.id}" ${g.active !== false ? 'checked' : ''} onchange="milestoneRowTouched('milestone_groups',${+g.id},event)"></td>
+      <td style="padding:8px 12px;text-align:center;"><input type="number" class="form-control" id="mg-sort-${+g.id}" value="${+g.sort_order || 0}" style="height:30px;width:70px;" oninput="milestoneRowTouched('milestone_groups',${+g.id},event)" onchange="milestoneRowTouched('milestone_groups',${+g.id},event)"></td>
       <td style="padding:8px 12px;white-space:nowrap;">
-        <button class="btn btn-secondary btn-sm" onclick="saveMilestoneGroup(${+g.id})">Save</button>
         <button class="btn btn-sm" style="background:var(--red);color:#fff;border-color:var(--red);" onclick="deleteMilestoneRow('milestone_groups',${+g.id})">Delete</button></td>
     </tr>`).join('');
   const tRows = types.map(t => `
     <tr style="border-top:1px solid var(--border);">
-      <td style="padding:8px 12px;"><input type="text" class="form-control" id="mt-name-${+t.id}" value="${cEsc(t.name)}" style="height:30px;min-width:160px;"></td>
-      <td style="padding:8px 12px;"><select class="form-control" id="mt-group-${+t.id}" style="height:30px;">${groups.map(g => `<option value="${+g.id}" ${+g.id === +t.group_id ? 'selected' : ''}>${cEsc(g.name)}</option>`).join('')}</select></td>
-      <td style="padding:8px 12px;text-align:center;"><input type="checkbox" id="mt-active-${+t.id}" ${t.active !== false ? 'checked' : ''}></td>
-      <td style="padding:8px 12px;text-align:center;"><input type="number" class="form-control" id="mt-sort-${+t.id}" value="${+t.sort_order || 0}" style="height:30px;width:70px;"></td>
+      <td style="padding:8px 12px;"><input type="text" class="form-control" id="mt-name-${+t.id}" value="${cEsc(t.name)}" style="height:30px;min-width:160px;" oninput="milestoneRowTouched('milestone_types',${+t.id},event)" onchange="milestoneRowTouched('milestone_types',${+t.id},event)"></td>
+      <td style="padding:8px 12px;"><select class="form-control" id="mt-group-${+t.id}" style="height:30px;" onchange="milestoneRowTouched('milestone_types',${+t.id},event)">${groups.map(g => `<option value="${+g.id}" ${+g.id === +t.group_id ? 'selected' : ''}>${cEsc(g.name)}</option>`).join('')}</select></td>
+      <td style="padding:8px 12px;text-align:center;"><input type="checkbox" id="mt-active-${+t.id}" ${t.active !== false ? 'checked' : ''} onchange="milestoneRowTouched('milestone_types',${+t.id},event)"></td>
+      <td style="padding:8px 12px;text-align:center;"><input type="number" class="form-control" id="mt-sort-${+t.id}" value="${+t.sort_order || 0}" style="height:30px;width:70px;" oninput="milestoneRowTouched('milestone_types',${+t.id},event)" onchange="milestoneRowTouched('milestone_types',${+t.id},event)"></td>
       <td style="padding:8px 12px;white-space:nowrap;">
-        <button class="btn btn-secondary btn-sm" onclick="saveMilestoneType(${+t.id})">Save</button>
         <button class="btn btn-sm" style="background:var(--red);color:#fff;border-color:var(--red);" onclick="deleteMilestoneRow('milestone_types',${+t.id})">Delete</button></td>
     </tr>`).join('');
   const gOpts = groups.map(g => `<option value="${+g.id}">${cEsc(g.name)}</option>`).join('');
@@ -31649,19 +32028,29 @@ async function addMilestoneGroup() {
     await renderMilestoneAdmin();
   } catch (e) { showStatus('Could not add: ' + e.message, 'error'); }
 }
-async function saveMilestoneGroup(id) {
+// v7.10.127 ONE SAVING RULE: a group's or type's boxes save themselves (no Save button; Delete stays).
+function milestoneRowTouched(table, id, ev) {
+  if (currentPage !== 'milestone_admin') return;   // left already — a focused box removed with the page fires change
+  const fn = table === 'milestone_groups' ? () => saveMilestoneGroup(id, { auto: true }) : () => saveMilestoneType(id, { auto: true });
+  pageAutosaveQueue(table + ':' + id, fn, ev);
+}
+async function saveMilestoneGroup(id, opts) {
+  opts = opts || {};
+  if (!document.getElementById('mg-name-' + id)) return;   // the row is not on screen: nothing to read
   const areas = [...document.querySelectorAll(`input.mg-area[data-id="${id}"]`)].filter(c => c.checked).map(c => c.dataset.area);
   const patch = {
     name: (document.getElementById('mg-name-' + id)?.value || '').trim(), areas,
     active: !!document.getElementById('mg-active-' + id)?.checked,
     sort_order: Math.floor(+(document.getElementById('mg-sort-' + id)?.value || 0)),
   };
-  if (!patch.name) { showStatus('Group name is required', 'error'); return; }
+  if (!patch.name) { pageSaveIndicator('held', 'Group name is required — not saved yet'); return; }
+  pageSaveIndicator('saving');
   try {
     await api('milestone_groups', 'PATCH', patch, 'id=eq.' + id);
-    showStatus('Group saved');
-    await renderMilestoneAdmin();
-  } catch (e) { showStatus('Could not save: ' + e.message, 'error'); }
+    const row = (allData['milestone_groups'] || []).find(g => +g.id === +id); if (row) Object.assign(row, patch);
+    document.querySelectorAll('select[id^="mt-group-"] option[value="' + id + '"]').forEach(o => { o.textContent = patch.name; });   // the types' group pickers show the new name
+    pageSaveIndicator('saved');   // no re-draw — the box being edited keeps its focus; the list re-sorts on the next open
+  } catch (e) { pageSaveIndicator('error', 'Not saved: ' + e.message); showStatus('Could not save: ' + e.message, 'error'); }
 }
 async function addMilestoneType() {
   const name = (document.getElementById('mt-new-name')?.value || '').trim();
@@ -31672,19 +32061,22 @@ async function addMilestoneType() {
     await renderMilestoneAdmin();
   } catch (e) { showStatus('Could not add: ' + e.message, 'error'); }
 }
-async function saveMilestoneType(id) {
+async function saveMilestoneType(id, opts) {   // v7.10.127: runs from the row's own boxes
+  opts = opts || {};
+  if (!document.getElementById('mt-name-' + id)) return;   // the row is not on screen: nothing to read
   const patch = {
     name: (document.getElementById('mt-name-' + id)?.value || '').trim(),
     group_id: +(document.getElementById('mt-group-' + id)?.value || 0) || null,
     active: !!document.getElementById('mt-active-' + id)?.checked,
     sort_order: Math.floor(+(document.getElementById('mt-sort-' + id)?.value || 0)),
   };
-  if (!patch.name || !patch.group_id) { showStatus('Type name and group are required', 'error'); return; }
+  if (!patch.name || !patch.group_id) { pageSaveIndicator('held', 'Type name and group are required — not saved yet'); return; }
+  pageSaveIndicator('saving');
   try {
     await api('milestone_types', 'PATCH', patch, 'id=eq.' + id);
-    showStatus('Type saved');
-    await renderMilestoneAdmin();
-  } catch (e) { showStatus('Could not save: ' + e.message, 'error'); }
+    const row = (allData['milestone_types'] || []).find(t => +t.id === +id); if (row) Object.assign(row, patch);
+    pageSaveIndicator('saved');
+  } catch (e) { pageSaveIndicator('error', 'Not saved: ' + e.message); showStatus('Could not save: ' + e.message, 'error'); }
 }
 async function deleteMilestoneRow(table, id) {
   try {
@@ -35621,7 +36013,7 @@ function cockpitCadenceHtml() {
     <td style="padding:6px 8px;"><select class="form-control cad-channel" style="width:130px;">${
       channels.map(c => `<option value="${c}" ${s.channel===c?'selected':''}>${escHtml(c)}</option>`).join('')}</select></td>
     <td style="padding:6px 8px;"><input type="text" class="form-control cad-instruction" value="${cEsc(s.instruction||'')}" placeholder="e.g. Intro email referencing trigger"></td>
-    <td style="padding:6px 8px;text-align:right;"><button class="btn btn-ghost btn-sm" onclick="this.closest('tr').remove()">✕</button></td>
+    <td style="padding:6px 8px;text-align:right;"><button class="btn btn-ghost btn-sm" onclick="cockpitCadenceRemoveRow(this)">✕</button></td>
   </tr>`;
 
   const bodyRows = stepsSorted.length ? stepsSorted.map((s, i) => rowHtml(s, i)).join('') : '';
@@ -35639,11 +36031,11 @@ function cockpitCadenceHtml() {
         <th style="padding:8px;text-align:left;">Instruction</th>
         <th style="padding:8px;width:50px;"></th>
       </tr></thead>
-      <tbody id="cad-rows">${bodyRows}</tbody>
+      <tbody id="cad-rows" oninput="cockpitCadenceTouched(event)" onchange="cockpitCadenceTouched(event)">${bodyRows}</tbody>
     </table></div>
-    <div style="display:flex;justify-content:space-between;margin-top:14px;">
-      <button class="btn btn-secondary btn-sm" onclick="cockpitAddCadenceRow()">+ Add step</button>
-      <button class="btn btn-primary" onclick="cockpitSaveCadence()">Save cadence</button>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;">
+      <button class="btn btn-secondary btn-sm" onclick="cockpitAddCadenceRow(); cockpitCadenceTouched();">+ Add step</button>
+      <span style="font-size:12px;color:var(--text3);">Steps save as you change them</span>
     </div>
   </div></div>`;
 }
@@ -35660,7 +36052,7 @@ function cockpitAddCadenceRow(day, channel, instruction) {
     <td style="padding:6px 8px;"><select class="form-control cad-channel" style="width:130px;">${
       channels.map(c => `<option value="${c}" ${channel===c?'selected':''}>${escHtml(c)}</option>`).join('')}</select></td>
     <td style="padding:6px 8px;"><input type="text" class="form-control cad-instruction" value="${cEsc(instruction||'')}" placeholder="e.g. Follow-up call"></td>
-    <td style="padding:6px 8px;text-align:right;"><button class="btn btn-ghost btn-sm" onclick="this.closest('tr').remove()">✕</button></td>`;
+    <td style="padding:6px 8px;text-align:right;"><button class="btn btn-ghost btn-sm" onclick="cockpitCadenceRemoveRow(this)">✕</button></td>`;
   tbody.appendChild(tr);
 }
 
@@ -35676,10 +36068,25 @@ function cockpitLoadDefaultCadence() {
     [14, 'Call',     'Final attempt — break-up call'],
   ];
   def.forEach(([d, c, i]) => cockpitAddCadenceRow(d, c, i));
+  cockpitCadenceTouched();   // v7.10.127: the loaded steps are stored
 }
 
-async function cockpitSaveCadence() {
+// v7.10.127 ONE SAVING RULE: the cadence has no Save button — a step's day, channel or
+// instruction, a removed row, an added step and Load default all write the template.
+function cockpitCadenceTouched(ev) {
+  if (!cockpitCampaignId || currentPage !== 'research_campaign_cockpit' || !document.getElementById('cad-rows')) return;   // left already — a focused box removed with the page fires change
+  pageAutosaveQueue('cadence', () => cockpitSaveCadence({ auto: true }), ev);
+}
+function cockpitCadenceRemoveRow(btn) {
+  const tr = btn && btn.closest('tr'); if (!tr) return;
+  tr.remove();
+  [...document.querySelectorAll('#cad-rows tr[data-cad-row]')].forEach((r, i) => { const n = r.firstElementChild; if (n) n.textContent = String(i + 1); });
+  cockpitCadenceTouched();
+}
+async function cockpitSaveCadence(opts) {
+  opts = opts || {};
   const cid = cockpitCampaignId;
+  if (!cid || !document.getElementById('cad-rows')) return;   // the table is not on screen: there is nothing to read (and an empty read must never wipe the steps)
   const rows = [...document.querySelectorAll('#cad-rows tr[data-cad-row]')];
   const payload = rows.map((tr, i) => ({
     research_campaign_id: cid,
@@ -35688,14 +36095,15 @@ async function cockpitSaveCadence() {
     channel:    tr.querySelector('.cad-channel').value,
     instruction: tr.querySelector('.cad-instruction').value.trim() || null,
   }));
+  pageSaveIndicator('saving');
   try {
     // Replace the whole template for this campaign (delete-then-insert).
     await api('campaign_cadence_steps', 'DELETE', null, 'research_campaign_id=eq.' + cid);
     if (payload.length) await api('campaign_cadence_steps', 'POST', payload, '');
-    showStatus('Cadence saved');
-    await renderResearchCampaignCockpit();
+    cockpitData.steps = payload.map(p => Object.assign({}, p));   // the Results tab measures against the steps as now stored
+    pageSaveIndicator('saved');   // v7.10.127: no re-draw — the row being edited keeps its focus
   } catch(e) {
-    showStatus('Save failed: ' + e.message, 'error');
+    pageSaveIndicator('error', 'Not saved: ' + e.message); showStatus('Save failed: ' + e.message, 'error');
   }
 }
 
@@ -47836,7 +48244,7 @@ async function renderSettingsPage() {
               <option value='December'>December</option>`.replace(`value='${selected}'`, `value='${selected}' selected`);
 
   body.innerHTML = `<tr><td colspan="2" style="padding:0;border:none;">
-    <div style="max-width:600px;padding:8px 0;">
+    <div id="settings-root" style="max-width:600px;padding:8px 0;" oninput="settingsTouched(event)" onchange="settingsTouched(event)">
       <div class="opp-section" style="margin-bottom:16px;">
         <div class="opp-section-title">Financial Year</div>
         <div class="form-row">
@@ -48104,11 +48512,9 @@ async function renderSettingsPage() {
           <button class="btn" id="merge-org-go" style="background:var(--red);color:#fff;display:none;" onclick="runOrgMerge()">Merge →</button>
         </div>
       </div>
-      <div style="display:flex;justify-content:flex-end;">
-        <button class="btn btn-primary" onclick="saveSettings()">Save Settings</button>
-      </div>
     </div>
   </td></tr>`;
+  _settingsAsSaved = collectSettings();   // v7.10.127: the diff base — each later change writes only the keys it touched
 }
 
 // ── Merge Organisations (Admin → Settings, v7.8.82) ──────────────────────────
@@ -48244,106 +48650,88 @@ function navHiddenSettingHtml() {
   return html + `</div>`;
 }
 
-async function saveSettings() {
-  try {
-    const fyStart = document.getElementById('setting-fy-start').value;
-    const escMonth = document.getElementById('setting-esc-month').value;
-
-    const similarity = document.getElementById('setting-similarity').value;
-    const orgStopwords = document.getElementById('setting-org-stopwords').value;
-    const collabRoles = [...document.querySelectorAll('.setting-collab-role:checked')].map(cb => cb.value).join(',');
-    const newLeadWait = document.getElementById('setting-new-lead-wait').value || '0';
-    const dueSoonDays = document.getElementById('setting-due-soon-days').value || '0';
-    // NB: this dropdown existed but was never persisted (latent bug — it silently
-    // stayed on the DB value). 'indefinite' is stored as-is; engagementEditMinutes()
-    // resolves it to Infinity.
-    const engEdit = document.getElementById('setting-eng-edit')?.value || '60';
-    const agingNew = String(Math.max(0, Math.floor(+document.getElementById('setting-aging-new')?.value || 0)) || '');
-    const agingWorking = String(Math.max(0, Math.floor(+document.getElementById('setting-aging-working')?.value || 0)) || '');
+// v7.10.127 ONE SAVING RULE: the Settings page has no Save button. Every box, tick and pick
+// writes itself (settingsTouched → pageAutosaveQueue → saveSettings), and only the keys whose
+// value changed since they were last stored are written — the whole-form save this replaces
+// wrote some thirty keys on every press.
+let _settingsAsSaved = null;   // key → value as stored (set when the page is drawn, moved on by each save)
+const SETTINGS_COMMERCIAL_INPUTS = { rsg_probability_cap: 'setting-early-prob', default_margin_no_service: 'setting-fallback-margin', default_term_annuity: 'setting-term-annuity', default_term_project: 'setting-term-project', proposal_vat_pct: 'setting-vat-pct', proposal_default_validity_days: 'setting-validity-days', proposal_xone_psira_no: 'setting-psira-no', proposal_ref_pattern: 'setting-ref-pattern', pp_hours_per_day: 'setting-pp-hours' };
+// Read every setting the page holds, normalised the way it is stored (clamped, rounded, a blank box filled).
+function collectSettings() {
+  const g = id => document.getElementById(id);
+  const out = {};
+  const put = (key, el, val) => { if (el) out[key] = val; };   // a box that is not on the page is not a setting of this page
+  put('fy_start_month', g('setting-fy-start'), g('setting-fy-start')?.value);
+  put('escalation_month', g('setting-esc-month'), g('setting-esc-month')?.value);
+  put('similarity_threshold', g('setting-similarity'), g('setting-similarity')?.value);
+  put('org_match_stopwords', g('setting-org-stopwords'), g('setting-org-stopwords')?.value);
+  if (document.querySelector('.setting-collab-role')) out.eligible_collaborator_roles = [...document.querySelectorAll('.setting-collab-role:checked')].map(cb => cb.value).join(',');
+  put('new_lead_waiting_minutes', g('setting-new-lead-wait'), g('setting-new-lead-wait')?.value || '0');
+  put('lead_due_soon_days', g('setting-due-soon-days'), g('setting-due-soon-days')?.value || '0');
+  put('engagement_edit_minutes', g('setting-eng-edit'), g('setting-eng-edit')?.value || '60');   // 'indefinite' is stored as-is; engagementEditMinutes() resolves it to Infinity
+  put('lead_aging_new_days', g('setting-aging-new'), String(Math.max(0, Math.floor(+g('setting-aging-new')?.value || 0)) || ''));
+  put('lead_aging_working_days', g('setting-aging-working'), String(Math.max(0, Math.floor(+g('setting-aging-working')?.value || 0)) || ''));
+  if (document.querySelector('.setting-aging-ov')) {
     const agingOv = {};
-    document.querySelectorAll('.setting-aging-ov').forEach(inp => {
-      const v = Math.floor(+inp.value || 0);
-      if (v > 0) (agingOv[inp.dataset.person] = agingOv[inp.dataset.person] || {})[inp.dataset.kind] = v;
-    });
-    const agingOvJson = JSON.stringify(agingOv);
-    const intTeamScope = document.getElementById('setting-int-team-scope')?.value === 'everyone' ? 'everyone' : 'managers';
-    const intWeeklyTarget = String(Math.max(0, +document.getElementById('setting-int-weekly-target')?.value || 0) || '');
-    const intCountPromo = document.getElementById('setting-int-count-promo')?.value === 'false' ? 'false' : 'true';
-    const leadsSortKey = document.getElementById('setting-leads-sort-key')?.value || '';
-    const leadsSortDir = document.getElementById('setting-leads-sort-dir')?.value === 'desc' ? 'desc' : 'asc';
-    // Commercial defaults (v7.9.91): single values whose one home is this page. Upserted, because
-    // three of them are new keys and four existed with no field anywhere.
-    const numSetting = (id, lo, hi, dflt, whole) => { const v = parseFloat(document.getElementById(id)?.value); const n = isFinite(v) ? Math.min(hi, Math.max(lo, v)) : dflt; return String(whole ? Math.round(n) : n); };
-    const commercial = {
-      rsg_probability_cap:            numSetting('setting-early-prob', 1, 100, 20, true),
-      default_margin_no_service:      numSetting('setting-fallback-margin', 0, 100, 25, false),
-      default_term_annuity:           numSetting('setting-term-annuity', 1, 120, 12, true),
-      default_term_project:           numSetting('setting-term-project', 1, 120, 3, true),
-      proposal_vat_pct:               numSetting('setting-vat-pct', 0, 100, 15, false),
-      proposal_default_validity_days: numSetting('setting-validity-days', 1, 365, 30, true),
-      proposal_xone_psira_no:         (document.getElementById('setting-psira-no')?.value || '').trim(),
-      proposal_ref_pattern:           (document.getElementById('setting-ref-pattern')?.value || '').trim() || 'P-{YY}-{CLIENT}-{TYPE}-{SEQ2}',   // v7.10.100
-      pp_hours_per_day:               numSetting('setting-pp-hours', 1, 24, 8, false),                                                   // v7.10.37
-      legacy_notes_viewers:           [...document.querySelectorAll('.setting-legacy-viewer:checked')].map(cb => cb.value).join(','),   // v7.10.16
-      nav_hidden:                     [...document.querySelectorAll('.setting-nav-hidden:checked')].map(cb => cb.value).join(','),      // v7.10.26
-    };
-    document.querySelectorAll('.setting-delivery-default').forEach(sel => { commercial['delivery_owner_default_' + sel.dataset.major] = sel.value || ''; });   // v7.10.51: one per service family
-
-    const upsertSetting = async (key, value) => {
-      const r = await api('settings', 'PATCH', { value, updated_at: new Date().toISOString() }, 'key=eq.' + key + '&select=key');
-      if (!r || !r.length) await api('settings', 'POST', { key, value }, '');
-    };
-    await Promise.all([
-      ...Object.entries(commercial).map(([k, v]) => upsertSetting(k, v)),
-      api('settings', 'PATCH', { value: fyStart, updated_at: new Date().toISOString() }, 'key=eq.fy_start_month'),
-      api('settings', 'PATCH', { value: escMonth, updated_at: new Date().toISOString() }, 'key=eq.escalation_month'),
-      api('settings', 'PATCH', { value: similarity, updated_at: new Date().toISOString() }, 'key=eq.similarity_threshold'),
-      api('settings', 'PATCH', { value: orgStopwords, updated_at: new Date().toISOString() }, 'key=eq.org_match_stopwords'),
-      api('settings', 'PATCH', { value: collabRoles, updated_at: new Date().toISOString() }, 'key=eq.eligible_collaborator_roles'),
-      api('settings', 'PATCH', { value: newLeadWait, updated_at: new Date().toISOString() }, 'key=eq.new_lead_waiting_minutes'),
-      api('settings', 'PATCH', { value: dueSoonDays, updated_at: new Date().toISOString() }, 'key=eq.lead_due_soon_days'),
-      api('settings', 'PATCH', { value: engEdit, updated_at: new Date().toISOString() }, 'key=eq.engagement_edit_minutes'),
-      api('settings', 'PATCH', { value: agingNew, updated_at: new Date().toISOString() }, 'key=eq.lead_aging_new_days'),
-      api('settings', 'PATCH', { value: agingWorking, updated_at: new Date().toISOString() }, 'key=eq.lead_aging_working_days'),
-      api('settings', 'PATCH', { value: agingOvJson, updated_at: new Date().toISOString() }, 'key=eq.lead_aging_overrides'),
-      api('settings', 'PATCH', { value: intTeamScope, updated_at: new Date().toISOString() }, 'key=eq.interactions_team_scope'),
-      api('settings', 'PATCH', { value: intWeeklyTarget, updated_at: new Date().toISOString() }, 'key=eq.interactions_weekly_target'),
-      api('settings', 'PATCH', { value: intCountPromo, updated_at: new Date().toISOString() }, 'key=eq.interactions_count_promotion'),
-      api('settings', 'PATCH', { value: leadsSortKey, updated_at: new Date().toISOString() }, 'key=eq.leads_default_sort_key'),
-      api('settings', 'PATCH', { value: leadsSortDir, updated_at: new Date().toISOString() }, 'key=eq.leads_default_sort_dir'),
-    ]);
-
-    Object.assign(appSettings, commercial);
-    buildNav(false); navHighlight(currentPage);   // v7.10.26: the sidebar shows the new hidden set at once
-    // Show what was stored: numSetting clamps, rounds and fills a blank box, so the typed value may differ.
-    const commercialInputs = { rsg_probability_cap: 'setting-early-prob', default_margin_no_service: 'setting-fallback-margin', default_term_annuity: 'setting-term-annuity', default_term_project: 'setting-term-project', proposal_vat_pct: 'setting-vat-pct', proposal_default_validity_days: 'setting-validity-days', proposal_xone_psira_no: 'setting-psira-no', proposal_ref_pattern: 'setting-ref-pattern', pp_hours_per_day: 'setting-pp-hours' };
-    Object.entries(commercialInputs).forEach(([k, id]) => { const el = document.getElementById(id); if (el) el.value = commercial[k]; });
-    appSettings['fy_start_month'] = fyStart;
-    appSettings['escalation_month'] = escMonth;
-    appSettings['similarity_threshold'] = similarity;
-    appSettings['org_match_stopwords'] = orgStopwords;
-    // Stopwords feed the duplicate matcher — drop its caches so they rebuild.
-    delete allData['_org_stop'];
-    delete allData['_org_idf'];
-    appSettings['eligible_collaborator_roles'] = collabRoles;
-    appSettings['new_lead_waiting_minutes'] = newLeadWait;
-    appSettings['lead_due_soon_days'] = dueSoonDays;
-    appSettings['engagement_edit_minutes'] = engEdit;
-    appSettings['lead_aging_new_days'] = agingNew;
-    appSettings['lead_aging_working_days'] = agingWorking;
-    appSettings['lead_aging_overrides'] = agingOvJson;
-    appSettings['interactions_team_scope'] = intTeamScope;
-    appSettings['interactions_weekly_target'] = intWeeklyTarget;
-    appSettings['interactions_count_promotion'] = intCountPromo;
-    appSettings['leads_default_sort_key'] = leadsSortKey;
-    appSettings['leads_default_sort_dir'] = leadsSortDir;
-    // Drop the leads tables' remembered sort state so the new default seeds on
-    // the next visit to the register (a fresh click still overrides it).
-    Object.keys(_tableState).filter(k => k.startsWith('leads-')).forEach(k => delete _tableState[k]);
-    showStatus('Settings saved');
-  } catch(e) {
-    showStatus('Failed to save: ' + e.message, 'error');
+    document.querySelectorAll('.setting-aging-ov').forEach(inp => { const v = Math.floor(+inp.value || 0); if (v > 0) (agingOv[inp.dataset.person] = agingOv[inp.dataset.person] || {})[inp.dataset.kind] = v; });
+    out.lead_aging_overrides = JSON.stringify(agingOv);
   }
+  put('interactions_team_scope', g('setting-int-team-scope'), g('setting-int-team-scope')?.value === 'everyone' ? 'everyone' : 'managers');
+  put('interactions_weekly_target', g('setting-int-weekly-target'), String(Math.max(0, +g('setting-int-weekly-target')?.value || 0) || ''));
+  put('interactions_count_promotion', g('setting-int-count-promo'), g('setting-int-count-promo')?.value === 'false' ? 'false' : 'true');
+  put('leads_default_sort_key', g('setting-leads-sort-key'), g('setting-leads-sort-key')?.value || '');
+  put('leads_default_sort_dir', g('setting-leads-sort-dir'), g('setting-leads-sort-dir')?.value === 'desc' ? 'desc' : 'asc');
+  // Commercial defaults (v7.9.91): clamped and rounded; a blank box takes its default.
+  const numSetting = (id, lo, hi, dflt, whole) => { const v = parseFloat(g(id)?.value); const n = isFinite(v) ? Math.min(hi, Math.max(lo, v)) : dflt; return String(whole ? Math.round(n) : n); };
+  put('rsg_probability_cap', g('setting-early-prob'), numSetting('setting-early-prob', 1, 100, 20, true));
+  put('default_margin_no_service', g('setting-fallback-margin'), numSetting('setting-fallback-margin', 0, 100, 25, false));
+  put('default_term_annuity', g('setting-term-annuity'), numSetting('setting-term-annuity', 1, 120, 12, true));
+  put('default_term_project', g('setting-term-project'), numSetting('setting-term-project', 1, 120, 3, true));
+  put('proposal_vat_pct', g('setting-vat-pct'), numSetting('setting-vat-pct', 0, 100, 15, false));
+  put('proposal_default_validity_days', g('setting-validity-days'), numSetting('setting-validity-days', 1, 365, 30, true));
+  put('proposal_xone_psira_no', g('setting-psira-no'), (g('setting-psira-no')?.value || '').trim());
+  put('proposal_ref_pattern', g('setting-ref-pattern'), (g('setting-ref-pattern')?.value || '').trim() || 'P-{YY}-{CLIENT}-{TYPE}-{SEQ2}');   // v7.10.100
+  put('pp_hours_per_day', g('setting-pp-hours'), numSetting('setting-pp-hours', 1, 24, 8, false));                                          // v7.10.37
+  if (document.querySelector('.setting-legacy-viewer')) out.legacy_notes_viewers = [...document.querySelectorAll('.setting-legacy-viewer:checked')].map(cb => cb.value).join(',');   // v7.10.16
+  if (document.querySelector('.setting-nav-hidden')) out.nav_hidden = [...document.querySelectorAll('.setting-nav-hidden:checked')].map(cb => cb.value).join(',');                  // v7.10.26
+  document.querySelectorAll('.setting-delivery-default').forEach(sel => { out['delivery_owner_default_' + sel.dataset.major] = sel.value || ''; });   // v7.10.51: one per service family
+  return out;
+}
+function settingsTouched(ev) {
+  const t = ev && ev.target; if (!t) return;
+  if (t.id && t.id.startsWith('merge-org')) return;                 // Merge Organisations runs through Preview → Merge
+  if (t.closest && t.closest('#signin-policy-box')) return;          // the sign-in rule saves (and asks) on its own change
+  if (!_settingsAsSaved || currentPage !== 'settings' || !document.getElementById('settings-root')) return;   // not drawn, or already left (a focused box removed with the page fires change)
+  pageAutosaveQueue('settings', () => saveSettings({ auto: true }), ev);
+}
+async function saveSettings(opts) {
+  opts = opts || {};
+  const cur = collectSettings(), base = _settingsAsSaved || {}, changed = {};
+  if (!Object.keys(cur).length) return;   // the page is not on screen — nothing to read
+  Object.keys(cur).forEach(k => { if (String(cur[k]) !== String(base[k])) changed[k] = cur[k]; });
+  const keys = Object.keys(changed);
+  // Show what is stored: a clamped, rounded or blank number box takes the value that counts — but never a box still being typed in.
+  const mirror = () => Object.entries(SETTINGS_COMMERCIAL_INPUTS).forEach(([k, id]) => { const el = document.getElementById(id); if (el && (k in cur) && el !== document.activeElement && el.value !== String(cur[k])) el.value = cur[k]; });
+  if (!keys.length) { mirror(); pageSaveIndicator('saved'); return; }   // back to what is stored
+  pageSaveIndicator('saving');
+  const upsertSetting = async (key, value) => {   // the row may not exist yet on a given database
+    const r = await api('settings', 'PATCH', { value, updated_at: new Date().toISOString() }, 'key=eq.' + key + '&select=key');
+    if (!r || !r.length) await api('settings', 'POST', { key, value }, '');
+  };
+  try {
+    await Promise.all(keys.map(k => upsertSetting(k, changed[k])));
+  } catch (e) {
+    pageSaveIndicator('error', 'Not saved: ' + e.message);
+    showStatus('Failed to save: ' + e.message, 'error');
+    return;
+  }
+  Object.assign(appSettings, changed);
+  _settingsAsSaved = Object.assign({}, base, changed);
+  mirror();
+  if ('nav_hidden' in changed) { buildNav(false); navHighlight(currentPage); }   // v7.10.26: the sidebar shows the new hidden set at once
+  if ('org_match_stopwords' in changed) { delete allData['_org_stop']; delete allData['_org_idf']; }   // the duplicate matcher's caches rebuild
+  if ('leads_default_sort_key' in changed || 'leads_default_sort_dir' in changed) Object.keys(_tableState).filter(k => k.startsWith('leads-')).forEach(k => delete _tableState[k]);   // the register seeds the new default on its next visit
+  pageSaveIndicator('saved');
 }
 
 // ── Role Permissions Manager ──────────────────────────────
