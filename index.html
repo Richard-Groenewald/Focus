@@ -1029,7 +1029,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
     <button class="btn btn-primary" id="login-setpw-btn" style="display:none;width:100%;justify-content:center;padding:11px;" onclick="submitNewPassword()">Set Password</button>
     <div style="margin-top:8px;">
               <div class="env-label" style="font-size:13px;font-weight:800;letter-spacing:0.08em;color:var(--navy);"></div>
-              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.109 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
+              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.111 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
             </div>
     <!-- PWA install: hidden automatically when already running as the installed app -->
     <div id="pwa-install-wrap" style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px;">
@@ -1069,7 +1069,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
       </div>
       <div style="margin-top:8px;display:flex;flex-direction:column;gap:3px;align-items:flex-start;">
         <div class="env-label" style="font-size:10px;font-weight:800;letter-spacing:0.08em;color:rgba(255,255,255,0.7);"></div>
-        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.109 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
+        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.111 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
       </div>
     </div>
   </aside>
@@ -3790,17 +3790,21 @@ const PAGES = {
       { key: 'organisation_id', label: 'Organisation', lookup: 'organisations', lookupLabel: r => r.name },
       { key: 'province',        label: 'Province', render: v => v || '<span style="color:var(--text3);">—</span>' },
       { key: 'is_primary',      label: 'Primary', render: v => v ? '<span class="badge badge-blue">Default</span>' : '' },
+      { key: 'address_from_org', label: 'Address', render: v => v ? '<span class="badge badge-gray" title="Follows the organisation\'s address">Organisation\'s</span>' : '<span style="color:var(--text3);">Own</span>' },   // v7.10.111
       { key: 'active',          label: 'Active', render: v => v ? '<span class="badge badge-green">Active</span>' : '<span class="badge badge-gray">Inactive</span>' },
     ],
     fields: [
       { type: 'section', label: 'General' },
       { key: 'name',            label: 'Site Name', required: true, placeholder: 'e.g. West Gate' },
-      { key: 'organisation_id', label: 'Organisation', type: 'lookup', lookupTable: 'organisations', lookupLabel: r => orgOptionLabel(r), lookupFilter: r => !orgIsGrouping(r), lookupOrder: 'family' },   // v7.10.25: a site belongs to a company
+      { key: 'organisation_id', label: 'Organisation', type: 'lookup', lookupTable: 'organisations', lookupLabel: r => orgOptionLabel(r), lookupFilter: r => !orgIsGrouping(r), lookupOrder: 'family', onchange: 'siteOrgChanged()' },   // v7.10.25: a site belongs to a company
       { key: 'is_primary',      label: 'Primary ("same as company") Site', type: 'checkbox' },
       { key: 'active',          label: 'Active', type: 'checkbox', default: true },
       { key: 'notes',           label: 'Notes', type: 'textarea' },
 
       { type: 'section', label: 'Address' },
+      // v7.10.111: the address is the organisation's and follows it (sql/add_site_address_from_org.sql keeps the copy);
+      // on by default for a client's first site, off for a further site. The lines below go read-only while it is on.
+      { key: 'address_from_org', label: 'Same address as the organisation', type: 'checkbox', onchange: 'siteAddrTickChanged()', sinceSql: 'sql/add_site_address_from_org.sql' },
       { key: 'physical_line1', label: 'Physical Address Line 1' },
       { key: 'physical_line2', label: 'Physical Address Line 2' },
       { key: 'physical_line3', label: 'Physical Address Line 3' },
@@ -5062,11 +5066,75 @@ async function renderModal(data) {
     }
   }
 
+  if (currentPage === 'sites') siteAddrFormInit(isEdit);   // v7.10.111
+
   // Focus first input
   setTimeout(() => {
     const first = document.querySelector('#modal-form input, #modal-form select, #modal-form textarea');
     if (first) first.focus();
   }, 50);
+}
+
+// ── v7.10.111: a site's address follows its organisation ─────────────────────────────────────
+// sites.address_from_org (sql/add_site_address_from_org.sql): while it is on, the site's address IS the
+// organisation's — the form shows the organisation's lines read-only and Save writes them onto the site
+// (the database trigger does the same and re-copies them whenever the organisation's address changes).
+// Richard 2026-12-29: Welgedacht's site and organisation disagreed on the same place.
+const SITE_ADDR_KEYS = ['physical_line1', 'physical_line2', 'physical_line3', 'physical_line4', 'physical_code', 'province', 'country'];
+let _siteAddrTouched = false;   // the person set the tick by hand on this form (no more defaulting)
+function siteAddrOrg() {
+  const el = document.getElementById('f_organisation_id'), id = el && el.value ? +el.value : null;
+  return id ? (allData['organisations'] || []).find(o => +o.id === id) || null : null;
+}
+function siteAddrColumnReady() { return !!MOCK || !Array.isArray(currentData) || !currentData.length || currentData.some(r => 'address_from_org' in r); }
+function siteAddrFormInit(isEdit) {
+  _siteAddrTouched = false;
+  const tick = document.getElementById('f_address_from_org');
+  if (!tick) return;
+  if (!siteAddrColumnReady()) { tick.disabled = true; tick.checked = false; tick.title = 'needs sql/add_site_address_from_org.sql on this database'; return; }
+  if (!isEdit) siteAddrDefault();
+  siteAddrFromOrgApply();
+}
+// a client's FIRST site is the company's own address by default; a further site is somewhere else
+function siteAddrDefault() {
+  const tick = document.getElementById('f_address_from_org'), org = siteAddrOrg();
+  if (!tick || _siteAddrTouched) return;
+  tick.checked = !!org && !(Array.isArray(currentData) ? currentData : []).some(s => +s.organisation_id === +org.id && s.active !== false && (editingId == null || +s.id !== +editingId));
+}
+function siteOrgChanged() { if (editingId == null) siteAddrDefault(); siteAddrFromOrgApply(); }
+function siteAddrTickChanged() { _siteAddrTouched = true; siteAddrFromOrgApply(); }
+function siteAddrFromOrgApply() {
+  const tick = document.getElementById('f_address_from_org');
+  if (!tick) return;
+  const on = tick.checked && !tick.disabled, org = siteAddrOrg();
+  SITE_ADDR_KEYS.forEach(k => {
+    const el = document.getElementById('f_' + k); if (!el) return;
+    if (on) el.value = org ? (org[k] ?? '') : '';
+    if (el.tagName === 'SELECT') el.disabled = on; else el.readOnly = on;
+    el.style.background = on ? 'var(--bg2)' : ''; el.style.color = on ? 'var(--text3)' : '';
+  });
+  let hint = document.getElementById('site-addr-hint');
+  if (!hint) { hint = document.createElement('div'); hint.id = 'site-addr-hint'; hint.style.cssText = 'font-size:11px;color:var(--text3);margin:-4px 0 10px;'; const g = tick.closest('.form-group'); if (g) g.after(hint); }
+  hint.textContent = on
+    ? (org ? `Follows the address on ${org.name} — change it on the client / organisation record and this site moves with it.` : 'Choose the organisation first — the address is copied from it.')
+    : 'This site has its own address.';
+}
+// The site's first write (lead promotion): a database without the file refuses the column, so the row goes again without it.
+async function siteInsert(row) {
+  try { return await api('sites', 'POST', row, 'select=id'); }
+  catch (e) {
+    if ('address_from_org' in row && /address_from_org|42703|PGRST204/.test(String((e && e.message) || ''))) { const r2 = { ...row }; delete r2.address_from_org; return api('sites', 'POST', r2, 'select=id'); }
+    throw e;
+  }
+}
+// After an organisation's address is saved: the database trigger moves the following sites itself; this
+// keeps a database without the file in step and refreshes the cached site rows either way. Silent, best effort.
+async function siteAddrFollowOrg(org, was) {
+  if (!org || !org.id) return;
+  if (was && !SITE_ADDR_KEYS.some(k => (org[k] ?? null) !== (was[k] ?? null))) return;
+  const patch = {}; SITE_ADDR_KEYS.forEach(k => { patch[k] = org[k] ?? null; });
+  try { await api('sites', 'PATCH', patch, 'organisation_id=eq.' + (+org.id) + '&address_from_org=eq.true&select=id', { silent: true }); } catch (e) {}
+  allData['sites'] = null;
 }
 
 // Kind on the organisation form (v7.10.25): a grouping is never a client, so the client-only
@@ -5092,7 +5160,7 @@ function renderField(f, val, locked) {
 
   if (f.type === 'checkbox') {
     return `<div class="form-group" style="display:flex;align-items:center;gap:8px;">
-      <input type="checkbox" id="f_${f.key}" name="${f.key}" ${val ? 'checked' : ''} style="width:16px;height:16px;accent-color:var(--red);">
+      <input type="checkbox" id="f_${f.key}" name="${f.key}" ${val ? 'checked' : ''} style="width:16px;height:16px;accent-color:var(--red);"${f.onchange ? ` onchange="${f.onchange}"` : ''}>
       <label for="f_${f.key}" class="form-label" style="margin:0;">${f.label}</label>
     </div>`;
   }
@@ -5126,7 +5194,7 @@ function renderField(f, val, locked) {
     let lookupData = (allData[f.lookupTable] || []).filter(r => !f.lookupFilter || f.lookupFilter(r) || +r.id === +val);
     if (f.lookupOrder === 'family') lookupData = familyOrder(lookupData);   // v7.10.25: a parent, then its children
     const opts = lookupData.map(r => `<option value="${r.id}" ${+val===+r.id?'selected':''}>${escHtml(f.lookupLabel(r))}</option>`).join('');
-    return `<div class="form-group">${label}<select id="f_${f.key}" name="${f.key}" class="form-control" ${f.required?'required':''}><option value="">— select —</option>${opts}</select></div>`;
+    return `<div class="form-group">${label}<select id="f_${f.key}" name="${f.key}" class="form-control" ${f.required?'required':''}${f.onchange ? ` onchange="${f.onchange}"` : ''}><option value="">— select —</option>${opts}</select></div>`;
   }
 
   if (f.type === 'dynamic_lookup') {
@@ -5891,7 +5959,7 @@ async function saveRecord(e) {
     // v7.10.108: a column added by a later SQL file — while the loaded rows lack it, leave it out of the
     // write; a value typed into it is refused naming the file (mock mode has no such gap).
     if (f.sinceSql && !MOCK && currentData.length && !currentData.some(r => f.key in r)) {
-      if (el.value) { showStatus(`${f.label} needs ${f.sinceSql} run on the database first`, 'error'); el.focus(); return; }
+      if (f.type === 'checkbox' ? el.checked : el.value) { showStatus(`${f.label} needs ${f.sinceSql} run on the database first`, 'error'); el.focus(); return; }
       continue;
     }
     // Password is only required on create; on edit, a blank password means "leave unchanged".
@@ -5907,6 +5975,14 @@ async function saveRecord(e) {
       el.focus();
       return;
     }
+  }
+
+  // v7.10.111: a site that follows its organisation is written WITH the organisation's address, so the row
+  // reads right on a database that has not run the trigger file yet (the trigger writes the same values).
+  if (currentPage === 'sites' && body.address_from_org) {
+    const org = (allData['organisations'] || []).find(o => +o.id === +body.organisation_id);
+    if (!org) { showStatus('Choose the organisation whose address the site follows', 'error'); return; }
+    SITE_ADDR_KEYS.forEach(k => { body[k] = org[k] ?? null; });
   }
 
   // Clients are organisations with the client flag. Force the designation and
@@ -6086,6 +6162,8 @@ async function saveRecord(e) {
     // re-render in place instead of re-downloading the whole table (plus the
     // ownership scope). System Users keeps the full reload (login-role side table).
     const row = Array.isArray(saved) ? saved[0] : saved;
+    // v7.10.111: the sites that follow this organisation's address move with it
+    if ((currentPage === 'clients' || currentPage === 'organisations') && editingId && row) siteAddrFollowOrg(row, (currentData || []).find(r => +r.id === +editingId));
     if (currentPage === 'system_users' || !row || row.id == null || !_spliceCurrentRow(cfg, row, false)) {
       allData[cfg.table] = null; // clear cache
       await loadTable(currentPage);
@@ -7039,6 +7117,29 @@ function ctSiteAddr(s) {
   const tail = [s.province, s.physical_code].filter(Boolean).join(' ');
   return [lines.join(', '), tail].filter(Boolean).join('<br>');
 }
+// v7.10.111: an address as one comparable string — lines, code and province, case / spaces / punctuation ignored
+function ctAddrNorm(o) { return o ? SITE_ADDR_KEYS.filter(k => k !== 'country').map(k => String(o[k] || '')).join('').toLowerCase().replace(/[^a-z0-9]/g, '') : ''; }
+function ctAddrText(o) { return o ? [[o.physical_line1, o.physical_line2, o.physical_line3, o.physical_line4].filter(Boolean).join(', '), [o.physical_code, o.province].filter(Boolean).join(' ')].filter(Boolean).join(', ') : ''; }
+// The site takes the client record's address and follows it from now on (Richard 2026-12-29: Welgedacht).
+async function oppContractSiteUseOrgAddr(siteId) {
+  if (!oppContractMayEdit()) return;
+  const S = _oppContract, site = S.sites.find(s => +s.id === +siteId), org = (allData['organisations'] || []).find(o => +o.id === +(oppData && oppData.org_id));
+  if (!site || !org) return;
+  const ok = await confirmDialog({
+    title: 'Use the client\'s address on this site?',
+    confirmLabel: 'Use the client\'s address',
+    message: `${site.name} takes the address on ${org.name} — ${ctAddrText(org) || 'blank'} — and follows it from now on: a change to the client record moves this site with it.${ctSiteAddr(site) ? ' The site\'s own address lines (' + ctAddrText(site) + ') are replaced.' : ''}`,
+  });
+  if (!ok) return;
+  const patch = { address_from_org: true }; SITE_ADDR_KEYS.forEach(k => { patch[k] = org[k] ?? null; });
+  try {
+    const rows = await api('sites', 'PATCH', patch, 'id=eq.' + (+siteId) + '&select=*');
+    Object.assign(site, rows && rows[0] ? rows[0] : patch);
+    allData['sites'] = null;
+    oppContractRender();
+    showStatus('The site now follows the client\'s address');
+  } catch (e) { showStatus('Could not update the site: ' + e.message, 'error'); }
+}
 // The sites a contract is delivered at: the deal_sites rows joined to their site rows; the deal row's
 // own site stands in while the table is absent or empty.
 function ctDealSites() {
@@ -7179,8 +7280,19 @@ function oppContractRender() {
     ['Job number', escHtml(d.job_number || '') || amber('none')],
   ]));
   const ds = ctDealSites();
+  // v7.10.111: a site without an address, or with one that differs from the client record, is called out;
+  // the edit right may make the site follow the client's address (sites.address_from_org).
+  const orgHasAddr = !!ctAddrNorm(org), addrReady = ds.some(x => 'address_from_org' in x.site);
+  const noAddr = ds.filter(x => !ctSiteAddr(x.site)), differs = ds.filter(x => ctSiteAddr(x.site) && !x.site.address_from_org && orgHasAddr && ctAddrNorm(x.site) !== ctAddrNorm(org));
+  const useBtn = x => edit && addrReady && orgHasAddr && !x.site.address_from_org ? ` <button class="btn btn-ghost btn-sm" style="font-size:11px;padding:0 6px;" onclick="oppContractSiteUseOrgAddr(${+x.site.id})" title="The site takes the client record's address and follows it from now on">Use the client's address</button>` : '';
+  const addrCell = x => ctSiteAddr(x.site)
+    ? ctSiteAddr(x.site) + (x.site.address_from_org ? '<br><span style="font-size:11px;color:var(--text3);">same as the client record</span>' : (differs.includes(x) ? '<br>' + amber('differs from the client record') + useBtn(x) : ''))
+    : amber('no address on the site record') + useBtn(x);
+  const sitesWarn = ds.length && (noAddr.length || differs.length)
+    ? `<div class="ct-sites-warn" style="padding:8px 14px;background:#FEF3C7;color:#92400E;font-size:12px;border-bottom:1px solid #FDE68A;">⚠ ${[noAddr.length ? noAddr.length + (noAddr.length === 1 ? ' site has' : ' sites have') + ' no address' : '', differs.length ? differs.length + (differs.length === 1 ? ' site\'s address differs' : ' sites\' addresses differ') + ' from the client record' : ''].filter(Boolean).join(' · ')}${!orgHasAddr ? ' — the client record has no address either; add it under Clients' : (edit && addrReady ? ' — Use the client\'s address if it is the same place' : '')}${!addrReady && ds.length ? ' — following the client record needs sql/add_site_address_from_org.sql on this database' : ''}</div>`
+    : '';
   const sitesBody = ds.length
-    ? `<table style="width:100%;border-collapse:collapse;font-size:12.5px;"><thead><tr>${['Site', 'Address', 'Province', ''].map(t => `<th style="text-align:left;background:var(--bg);color:var(--text2);font-size:11px;text-transform:uppercase;letter-spacing:.04em;padding:7px 12px;border-bottom:1px solid var(--border);">${t}</th>`).join('')}</tr></thead><tbody>${ds.map(x => `<tr><td style="padding:8px 12px;border-bottom:1px solid #EEF1F4;vertical-align:top;"><b>${escHtml(x.site.name || '')}</b>${x.primary ? '<br><span style="font-size:11px;color:var(--text3);">primary</span>' : ''}${x.row && x.row.note ? '<br><span style="font-size:11px;color:var(--text3);">' + escHtml(x.row.note) + '</span>' : ''}</td><td style="padding:8px 12px;border-bottom:1px solid #EEF1F4;vertical-align:top;">${ctSiteAddr(x.site) ? ctSiteAddr(x.site).replace(/^(.*)$/, s => s) : amber('no address on the site record')}</td><td style="padding:8px 12px;border-bottom:1px solid #EEF1F4;vertical-align:top;">${escHtml(x.site.province || '')}</td><td style="padding:8px 12px;border-bottom:1px solid #EEF1F4;vertical-align:top;text-align:right;white-space:nowrap;">${edit && x.row && !S.missing.sites ? (x.primary ? '' : `<button class="btn btn-ghost btn-sm" style="font-size:11px;" onclick="oppContractSitePrimary(${+x.row.id})">Make primary</button> `) + `<button class="btn btn-ghost btn-sm" style="font-size:11px;color:var(--red);" onclick="oppContractSiteRemove(${+x.row.id})">Remove</button>` : ''}</td></tr>`).join('')}</tbody></table>`
+    ? sitesWarn + `<table style="width:100%;border-collapse:collapse;font-size:12.5px;"><thead><tr>${['Site', 'Address', 'Province', ''].map(t => `<th style="text-align:left;background:var(--bg);color:var(--text2);font-size:11px;text-transform:uppercase;letter-spacing:.04em;padding:7px 12px;border-bottom:1px solid var(--border);">${t}</th>`).join('')}</tr></thead><tbody>${ds.map(x => `<tr><td style="padding:8px 12px;border-bottom:1px solid #EEF1F4;vertical-align:top;"><b>${escHtml(x.site.name || '')}</b>${x.primary ? '<br><span style="font-size:11px;color:var(--text3);">primary</span>' : ''}${x.row && x.row.note ? '<br><span style="font-size:11px;color:var(--text3);">' + escHtml(x.row.note) + '</span>' : ''}</td><td style="padding:8px 12px;border-bottom:1px solid #EEF1F4;vertical-align:top;">${addrCell(x)}</td><td style="padding:8px 12px;border-bottom:1px solid #EEF1F4;vertical-align:top;">${escHtml(x.site.province || '')}</td><td style="padding:8px 12px;border-bottom:1px solid #EEF1F4;vertical-align:top;text-align:right;white-space:nowrap;">${edit && x.row && !S.missing.sites ? (x.primary ? '' : `<button class="btn btn-ghost btn-sm" style="font-size:11px;" onclick="oppContractSitePrimary(${+x.row.id})">Make primary</button> `) + `<button class="btn btn-ghost btn-sm" style="font-size:11px;color:var(--red);" onclick="oppContractSiteRemove(${+x.row.id})">Remove</button>` : ''}</td></tr>`).join('')}</tbody></table>`
     : `<div style="padding:14px;font-size:13px;color:#9A3412;">No site on this ${oppKindWord()} yet.</div>`;
   const sitesRight = S.missing.sites ? `one site per ${oppKindWord()} — more sites ${CT_MISSING_MSG}` : (edit ? `<button class="btn btn-ghost btn-sm" style="padding:0 6px;font-size:12px;" onclick="oppContractSiteAdd()">+ Add site</button>` : 'addresses from the site record');
   const sitesCard = card('Sites', sitesRight, sitesBody, 2);
@@ -41527,9 +41639,9 @@ async function commitPromotion(s) {
         const hit = orgSites.find(x => String(x.name || '').trim().toLowerCase() === nm.toLowerCase());
         if (hit) dealSiteId = +hit.id;
         else {
-          const cs = await api('sites', 'POST', {
-            organisation_id: +orgId, name: nm, created_by: currentUser?.personId || null,
-          }, 'select=id');
+          const cs = await siteInsert({   // v7.10.111: a client's first site follows the organisation's address
+            organisation_id: +orgId, name: nm, address_from_org: !orgSites.length, created_by: currentUser?.personId || null,
+          });
           dealSiteId = cs && cs[0] ? +cs[0].id : null;
         }
       }
@@ -41538,10 +41650,10 @@ async function commitPromotion(s) {
         if (prim) dealSiteId = +prim.id;
         else {
           const org = (allData['organisations'] || []).find(o => +o.id === +orgId);
-          const cs = await api('sites', 'POST', {
+          const cs = await siteInsert({   // v7.10.111: the default site IS the company's address
             organisation_id: +orgId, name: (org?.name) || s.colloquial || 'Site',
-            is_primary: true, created_by: currentUser?.personId || null,
-          }, 'select=id');
+            is_primary: true, address_from_org: true, created_by: currentUser?.personId || null,
+          });
           dealSiteId = cs && cs[0] ? +cs[0].id : null;
         }
       }
