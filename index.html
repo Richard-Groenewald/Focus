@@ -1049,7 +1049,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
     <button class="btn btn-primary" id="login-setpw-btn" style="display:none;width:100%;justify-content:center;padding:11px;" onclick="submitNewPassword()">Set Password</button>
     <div style="margin-top:8px;">
               <div class="env-label" style="font-size:13px;font-weight:800;letter-spacing:0.08em;color:var(--navy);"></div>
-              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.117 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
+              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.118 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
             </div>
     <!-- PWA install: hidden automatically when already running as the installed app -->
     <div id="pwa-install-wrap" style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px;">
@@ -1089,7 +1089,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
       </div>
       <div style="margin-top:8px;display:flex;flex-direction:column;gap:3px;align-items:flex-start;">
         <div class="env-label" style="font-size:10px;font-weight:800;letter-spacing:0.08em;color:rgba(255,255,255,0.7);"></div>
-        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.117 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
+        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.118 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
       </div>
     </div>
   </aside>
@@ -4238,6 +4238,7 @@ const PAGES = {
       { key: 'applies_to_contract',    label: 'Contract',    render: v => v ? '✓' : '' },
       { key: 'applies_to_project',     label: 'Project',     render: v => v ? '✓' : '' },
       { key: 'allows_custom',          label: 'Users add folders', render: v => v ? '✓' : '' },
+      { key: 'archive_older',          label: 'Newest at the top', render: (v, r) => v ? '✓ keep ' + Math.max(1, +(r && r.keep_newest) || 1) : '' },   // v7.10.118
       { key: 'auto_source',            label: 'Auto-filled by', render: v => v ? escHtml(v) : '' },
       { key: 'sort_order',             label: 'Order' },
       { key: 'active',                 label: 'Active', render: v => v ? '<span class="badge badge-green">Active</span>' : '<span class="badge badge-gray">Inactive</span>' },
@@ -4249,7 +4250,10 @@ const PAGES = {
       { key: 'applies_to_opportunity', label: 'Offer on opportunities', type: 'checkbox', default: true },
       { key: 'applies_to_contract',    label: 'Offer on contracts',     type: 'checkbox', default: true },
       { key: 'applies_to_project',     label: 'Offer on projects',      type: 'checkbox', default: true },
-      { key: 'allows_custom',          label: 'Users may add their own folders under this one (main folders only)', type: 'checkbox' },
+      { key: 'allows_custom',          label: 'Users may add their own folders under this one (main folders only)', type: 'checkbox', default: true },
+      // v7.10.118: only the newest stay at the top; earlier files move to the deal's Older sub-folder by themselves
+      { key: 'archive_older',          label: 'Show only the newest at the top — earlier files move to an Older sub-folder automatically (main folders only)', type: 'checkbox', sinceSql: 'sql/add_folder_archive.sql' },
+      { key: 'keep_newest',            label: 'How many stay at the top', type: 'number', default: 1, sinceSql: 'sql/add_folder_archive.sql' },
       { key: 'auto_source',            label: 'Auto-filled by', type: 'select', options: ['', 'Proposals', 'Invoices'] },
       { key: 'sort_order',             label: 'Order', type: 'number' },
       { key: 'active',                 label: 'Active', type: 'checkbox', default: true },
@@ -6165,6 +6169,7 @@ async function saveRecord(e) {
     if (parent && parent.parent_id != null) { showStatus('Only one sub level: choose a main folder', 'error'); return; }
     if (editingId && F.some(x => +x.parent_id === +editingId)) { showStatus('This folder has subfolders of its own, so it must stay a main folder', 'error'); return; }
     body.allows_custom = false;
+    if ('archive_older' in body) body.archive_older = false;   // v7.10.118: only a main folder archives
   }
   if (currentPage === 'system_users' && !editingId) {
     const personId = body.person_id;
@@ -12246,11 +12251,27 @@ function _slPaint() {
 // Proposals lists the deal's issued proposal versions read-only (pgOpenIssued views the frozen
 // document; nothing is copied); Invoices has no routine in Focus yet and says so.
 // SQL: sql/add_attachments.sql. Absent tables → the tab says so and offers nothing.
+// v7.10.118 (Richard 2026-12-29 16:22 SAST: "under files, only want to see the most recent invoice(s),
+// older ones on request. same with proposals. would like the ability to create sub folders. older
+// invoices/proposals will be in sub folders. move automatically when new ones are created"):
+//  · a main folder marked `archive_older` (Proposals and Invoices by sql/add_folder_archive.sql) shows
+//    only its NEWEST `keep_newest` items (default 1) at the top — issued releases and attached files
+//    are two series, so the current release and the latest attached file both stay visible;
+//  · everything older sits in an "Older" sub-folder of this deal (`is_archive`), collapsed until the
+//    user opens it. Older issued releases are listed there read-only (nothing is copied); older
+//    attached files are MOVED there (folder_id) by `oppFilesArchive`, which runs after every load of
+//    the tab for a user who may upload — so a new upload, a new Issue, or simply opening the tab
+//    files the previous ones. A file that becomes the newest again is moved back to the top;
+//  · every main folder now offers "+ Folder" (allows_custom on all of them by the SQL; an admin may
+//    untick one) — still one sub level, a deal's own folders under a main folder.
+// Without the SQL (columns absent) nothing is archived and the tab behaves as before.
 const FILE_MAX_BYTES = 50 * 1024 * 1024, FILE_WARN_BYTES = 10 * 1024 * 1024;
 let oppFiles = [], _oppFilesDealId = null, oppFilesLevel = 'view', oppFilesMissing = false;
 let _oppFolders = [], _oppProposalDocs = [], _oppFilesPending = [], _oppFilesBusy = false;
 const _oppFolderClosed = new Set();   // folder ids the user collapsed (kept across deals in the session)
 let _oppFileMoving = null;            // attachment id whose Move select is open
+const _oppOlderOpen = new Set();      // v7.10.118: archive ("Older") folders the user opened (closed by default)
+let _oppArchiveDone = null;           // v7.10.118: deal id whose archive pass ran for this load
 const _mockFileBlobs = new Map();     // mock mode only: path -> Blob, lost on reload
 function _fmtBytes(n) {
   n = +n || 0;
@@ -12288,6 +12309,10 @@ async function oppFilesLoad() {
     if (!oppData || +oppData.id !== dealId) return;   // the user moved to another deal meanwhile
     oppFiles = rows || []; _oppFolders = folders || []; _oppProposalDocs = docs || [];
     _oppFilesDealId = dealId;
+    _oppArchiveDone = null;
+    oppFilesRender();                               // draw what is here, then file the older ones
+    await oppFilesArchive();                        // v7.10.118
+    if (!oppData || +oppData.id !== dealId) return;
   } catch (e) {
     if (!oppData || +oppData.id !== dealId) return;
     oppFilesMissing = /PGRST205|404/.test(String(e.message));
@@ -12307,7 +12332,7 @@ function _oppFolderTree() {
   const tree = [];
   mains.forEach(m => {
     const kids = _oppFolders.filter(k => +k.parent_id === +m.id && offered(k))
-      .sort((a, b) => (own(a) - own(b)) || ((+a.sort_order || 0) - (+b.sort_order || 0)) || String(a.name).localeCompare(String(b.name)));
+      .sort((a, b) => ((a.is_archive ? 1 : 0) - (b.is_archive ? 1 : 0)) || (own(a) - own(b)) || ((+a.sort_order || 0) - (+b.sort_order || 0)) || String(a.name).localeCompare(String(b.name)));
     if (offered(m) || kids.length) tree.push({ f: m, kids });
   });
   // Files whose folder vanished (or none): an Unfiled group so nothing is ever hidden.
@@ -12317,6 +12342,59 @@ function _oppFolderOptions(selected) {
   const tree = _oppFolderTree();
   return tree.map(n => `<option value="${+n.f.id}" ${+selected === +n.f.id ? 'selected' : ''}>${escHtml(n.f.name)}</option>`
     + n.kids.map(k => `<option value="${+k.id}" ${+selected === +k.id ? 'selected' : ''}>&nbsp;&nbsp;&nbsp;↳ ${escHtml(k.name)}</option>`).join('')).join('');
+}
+// v7.10.118: what an archiving main folder keeps at the top and what goes to its Older sub-folder.
+// Two series: this deal's attached files in the folder (and already in its Older folder), and the
+// issued releases of a Proposals folder. { on, keep, archive (the Older row or null), topFiles,
+// olderFiles, topDocs, olderDocs }.
+function _oppArchivePlan(main) {
+  const on = !!(main && main.deal_id == null && main.parent_id == null && main.archive_older);
+  const archive = on ? _oppFolders.find(k => k.is_archive && +k.parent_id === +main.id && k.deal_id != null && (!oppData || +k.deal_id === +oppData.id)) || null : null;
+  if (!on) return { on: false, keep: 0, archive: null, topFiles: [], olderFiles: [], topDocs: [], olderDocs: [] };
+  const keep = Math.max(1, +main.keep_newest || 1);
+  const t = x => x ? (Date.parse(x) || 0) : Date.now();   // a row not yet stamped by the database counts as now
+  const files = oppFiles.filter(x => +x.folder_id === +main.id || (archive && +x.folder_id === +archive.id))
+    .sort((a, b) => t(b.uploaded_at) - t(a.uploaded_at) || (+b.id - +a.id));
+  const docs = main.auto_source === 'Proposals' ? _oppProposalDocs.slice().sort((a, b) => t(b.issued_at) - t(a.issued_at) || (+b.id - +a.id)) : [];
+  return { on: true, keep, archive, topFiles: files.slice(0, keep), olderFiles: files.slice(keep), topDocs: docs.slice(0, keep), olderDocs: docs.slice(keep) };
+}
+// Move the older attached files of every archiving folder into this deal's Older sub-folder (made
+// on first need), and a file that is newest again back to the top. Once per load, uploaders only;
+// a database without the columns never gets here (archive_older is undefined → plan.on false).
+async function oppFilesArchive() {
+  if (!oppData || !oppData.id || _oppFilesDealId !== +oppData.id || !_oppFilesCanUpload()) return false;
+  if (_oppArchiveDone === +oppData.id) return false;
+  _oppArchiveDone = +oppData.id;
+  const dealId = +oppData.id;
+  let moved = 0;
+  for (const main of _oppFolders.filter(f => f.deal_id == null && f.parent_id == null && f.archive_older)) {
+    const plan = _oppArchivePlan(main);
+    const down = plan.olderFiles.filter(x => !plan.archive || +x.folder_id !== +plan.archive.id);
+    const up = plan.archive ? plan.topFiles.filter(x => +x.folder_id === +plan.archive.id) : [];
+    if (!down.length && !up.length) continue;
+    try {
+      let archive = plan.archive;
+      if (down.length && !archive) {
+        const rows = await api('attachment_folders', 'POST', { name: 'Older', parent_id: +main.id, deal_id: dealId, is_archive: true, sort_order: 999, created_by: (currentUser && currentUser.personId) || null });
+        archive = rows && rows[0]; if (!archive) continue;
+        _oppFolders.push(archive);
+      }
+      if (down.length) {
+        await api('attachments', 'PATCH', { folder_id: +archive.id }, 'deal_id=eq.' + dealId + '&id=in.(' + down.map(x => +x.id).join(',') + ')');
+        down.forEach(x => { x.folder_id = +archive.id; }); moved += down.length;
+      }
+      if (up.length) {
+        await api('attachments', 'PATCH', { folder_id: +main.id }, 'deal_id=eq.' + dealId + '&id=in.(' + up.map(x => +x.id).join(',') + ')');
+        up.forEach(x => { x.folder_id = +main.id; }); moved += up.length;
+      }
+    } catch (e) { console.warn('[files] archive pass', e); }
+  }
+  if (!oppData || +oppData.id !== dealId) return false;
+  return moved > 0;
+}
+function oppOlderToggle(key) {
+  if (_oppOlderOpen.has(key)) _oppOlderOpen.delete(key); else _oppOlderOpen.add(key);
+  oppFilesRender();
 }
 function oppFilesRender() {
   const box = document.getElementById('opp-files');
@@ -12343,12 +12421,13 @@ function oppFilesRender() {
         ? `<select class="form-control" style="width:200px;" onchange="oppFileMove(${+x.id}, this.value)"><option value="">— move to —</option>${_oppFolderOptions(null)}</select><button type="button" class="btn btn-ghost btn-sm" onclick="_oppFileMoving=null; oppFilesRender();">×</button>`
         : `${fvCanView(x.file_name, x.mime_type) ? `<button type="button" class="btn btn-ghost btn-sm" onclick="oppFileView(${+x.id})" title="View in Focus without downloading">View</button>` : ''}<button type="button" class="btn btn-ghost btn-sm" onclick="oppFileDownload(${+x.id})">Download</button>${canUp ? `<button type="button" class="btn btn-ghost btn-sm" onclick="_oppFileMoving=${+x.id}; oppFilesRender();">Move</button>` : ''}${canRemove(x) ? `<button type="button" class="btn btn-ghost btn-sm" style="color:var(--red);" onclick="oppFileRemove(${+x.id})">Remove</button>` : ''}`}
     </div>`;
-  const autoRows = (f, indent) => {
+  const autoRows = (f, indent, docs) => {
     if (f.auto_source === 'Proposals') {
-      if (!_oppProposalDocs.length) return `<div style="padding:6px 10px 6px ${indent}px;font-size:12px;color:var(--text3);border-bottom:1px solid var(--border);">Issued proposals appear here automatically.</div>`;
+      docs = docs || _oppProposalDocs;   // v7.10.118: an archiving folder passes the newest only
+      if (!docs.length) return _oppProposalDocs.length ? '' : `<div style="padding:6px 10px 6px ${indent}px;font-size:12px;color:var(--text3);border-bottom:1px solid var(--border);">Issued proposals appear here automatically.</div>`;
       // v7.10.102: a Word-template proposal's issued FILE (docx_path) is what the folder offers first — the
       // frozen HTML is only its outline. Label = the release number when the row carries one.
-      return _oppProposalDocs.map(d => {
+      return docs.map(d => {
         const label = (d.release_no ? 'Release ' + String(d.release_no).padStart(3, '0') + ' · ' : '') + (d.proposal_ref || 'Proposal') + (d.release_no ? '' : ' v' + d.version);
         const open = d.docx_path ? `pgViewDocx(${+d.id})` : `pgOpenIssued(${+d.id})`;   // v7.10.113: the name VIEWS the Word file; the Word button downloads it
         return `<div style="display:flex;align-items:center;gap:10px;padding:6px 10px 6px ${indent}px;border-bottom:1px solid var(--border);background:#FBF8F2;">
@@ -12360,7 +12439,7 @@ function oppFilesRender() {
           <button type="button" class="btn btn-ghost btn-sm" onclick="pgOpenIssued(${+d.id})" title="${d.docx_path ? 'The frozen outline of this release' : 'The frozen document'}">${d.docx_path ? 'Summary' : 'View'}</button>
         </div>`; }).join('');
     }
-    if (f.auto_source === 'Invoices') return `<div style="padding:6px 10px 6px ${indent}px;font-size:12px;color:var(--text3);border-bottom:1px solid var(--border);">Invoices will be filed here automatically once Focus raises them — until then, attach them here directly.</div>`;
+    if (f.auto_source === 'Invoices' && !oppFiles.some(x => +x.folder_id === +f.id)) return `<div style="padding:6px 10px 6px ${indent}px;font-size:12px;color:var(--text3);border-bottom:1px solid var(--border);">Invoices will be filed here automatically once Focus raises them — until then, attach them here directly.${f.archive_older ? ' Only the newest ' + (Math.max(1, +f.keep_newest || 1) > 1 ? Math.max(1, +f.keep_newest || 1) + ' stay' : 'one stays') + ' here; earlier ones move to Older.' : ''}</div>`;
     return '';
   };
   const countIn = f => oppFiles.filter(x => +x.folder_id === +f.id).length + (f.auto_source === 'Proposals' ? _oppProposalDocs.length : 0);
@@ -12373,11 +12452,27 @@ function oppFilesRender() {
       <span style="display:inline-block;width:12px;color:#003057;">${closed ? '▸' : '▾'}</span>
       <span style="font-weight:700;color:#003057;${depth ? '' : 'text-transform:uppercase;font-size:12px;letter-spacing:.04em;'}">📁 ${escHtml(f.name)}</span>
       <span style="font-size:11px;color:var(--text3);">${count || ''}</span>
-      ${own ? '<span style="font-size:10px;color:var(--text3);">this deal only</span>' : ''}
+      ${f.is_archive ? '<span style="font-size:10px;color:var(--text3);">earlier ones, filed automatically</span>' : own ? '<span style="font-size:10px;color:var(--text3);">this deal only</span>' : ''}
       <span style="flex:1;"></span>
       ${canUp ? `<label onclick="event.stopPropagation();" class="btn btn-ghost btn-sm" style="margin:0;cursor:pointer;">Upload here<input type="file" multiple style="display:none;" onchange="oppFilesPicked(this.files, ${+f.id}); this.value='';"></label>` : ''}
       ${canUp && !depth && f.allows_custom ? `<button type="button" class="btn btn-ghost btn-sm" onclick="event.stopPropagation(); oppFolderAdd(${+f.id})">+ Folder</button>` : ''}
       ${canUp && own && !count ? `<button type="button" class="btn btn-ghost btn-sm" style="color:var(--red);" onclick="event.stopPropagation(); oppFolderRemove(${+f.id})">Remove folder</button>` : ''}
+    </div>`;
+  };
+  // v7.10.118: the Older sub-folder of an archiving main folder — a real row once a file was moved,
+  // a virtual one while only older issued releases exist. Closed until opened; "Show" opens it.
+  const olderBar = (main, plan, count) => {
+    const real = plan.archive;
+    const key = real ? String(+real.id) : 'older-' + (+main.id);
+    const open = _oppOlderOpen.has(key);
+    const dropAttrs = canUp && real ? `ondragover="event.preventDefault(); this.style.outline='2px dashed #C3B091';" ondragleave="this.style.outline='';" ondrop="event.preventDefault(); this.style.outline=''; oppFilesPicked(event.dataTransfer.files, ${+real.id});"` : '';
+    return `<div ${dropAttrs} onclick="oppOlderToggle('${key}')" style="display:flex;align-items:center;gap:8px;padding:7px 10px 7px 34px;cursor:pointer;background:#F4F6F9;border-bottom:1px solid var(--border);">
+      <span style="display:inline-block;width:12px;color:#003057;">${open ? '▾' : '▸'}</span>
+      <span style="font-weight:700;color:#003057;">📁 Older</span>
+      <span style="font-size:11px;color:var(--text3);">${count || ''}</span>
+      <span style="font-size:10px;color:var(--text3);">earlier ${main.auto_source === 'Invoices' ? 'invoices' : main.auto_source === 'Proposals' ? 'proposals' : 'files'}, filed automatically</span>
+      <span style="flex:1;"></span>
+      ${open ? '' : `<button type="button" class="btn btn-ghost btn-sm" onclick="event.stopPropagation(); oppOlderToggle('${key}')">Show</button>`}
     </div>`;
   };
   let html = '';
@@ -12385,9 +12480,24 @@ function oppFilesRender() {
     const kidsCount = n.kids.reduce((t, k) => t + countIn(k), 0);
     html += folderBar(n.f, 0, countIn(n.f) + kidsCount);
     if (_oppFolderClosed.has(+n.f.id)) return;
-    html += autoRows(n.f, 34);
-    html += oppFiles.filter(x => +x.folder_id === +n.f.id).map(x => fileRow(x, 34)).join('');
+    const plan = _oppArchivePlan(n.f);
+    if (plan.on) {
+      // the newest at the top; everything earlier under Older (the real Older row is drawn here, not with the kids)
+      html += autoRows(n.f, 34, plan.topDocs);
+      html += plan.topFiles.map(x => fileRow(x, 34)).join('');   // wherever the row sits until the archive pass has run
+      const olderFiles = plan.olderFiles;
+      const olderCount = plan.olderDocs.length + plan.olderFiles.length;
+      if (olderCount) {
+        html += olderBar(n.f, plan, olderCount);
+        const key = plan.archive ? String(+plan.archive.id) : 'older-' + (+n.f.id);
+        if (_oppOlderOpen.has(key)) html += autoRows(n.f, 58, plan.olderDocs) + olderFiles.map(x => fileRow(x, 58)).join('');
+      }
+    } else {
+      html += autoRows(n.f, 34);
+      html += oppFiles.filter(x => +x.folder_id === +n.f.id).map(x => fileRow(x, 34)).join('');
+    }
     n.kids.forEach(k => {
+      if (plan.on && plan.archive && +k.id === +plan.archive.id) return;   // drawn above as Older
       html += folderBar(k, 1, countIn(k));
       if (_oppFolderClosed.has(+k.id)) return;
       html += autoRows(k, 58) + oppFiles.filter(x => +x.folder_id === +k.id).map(x => fileRow(x, 58)).join('');
@@ -12399,7 +12509,8 @@ function oppFilesRender() {
     html += `<div style="padding:7px 10px;background:#E9EEF4;font-weight:700;color:#003057;text-transform:uppercase;font-size:12px;letter-spacing:.04em;border-bottom:1px solid var(--border);">📁 Unfiled <span style="font-size:11px;color:var(--text3);text-transform:none;">${unfiled.length}</span></div>`
       + unfiled.map(x => fileRow(x, 34)).join('');
   }
-  const intro = canUp ? `<div style="font-size:12px;color:var(--text3);margin-bottom:8px;">Drop files on a folder, or use <strong>Upload here</strong>. Up to 50 MB a file; anything over 10 MB asks you to confirm first.</div>` : '';
+  const archiving = _oppFolders.filter(f => f.deal_id == null && f.parent_id == null && f.archive_older && f.active !== false).map(f => f.name);
+  const intro = canUp ? `<div style="font-size:12px;color:var(--text3);margin-bottom:8px;">Drop files on a folder, or use <strong>Upload here</strong>. Up to 50 MB a file; anything over 10 MB asks you to confirm first.${archiving.length ? ' ' + archiving.join(' and ') + ' show the newest only — earlier ones move to an <strong>Older</strong> sub-folder by themselves.' : ''}</div>` : '';
   box.innerHTML = intro + '<div id="opp-files-queue"></div>'
     + (html ? `<div style="border:1px solid var(--border);border-radius:8px;overflow:hidden;">${html}</div>` : msg('No folders are set up — Admin → File Folders.'));
   _oppFilesQueueRender();
@@ -12412,7 +12523,8 @@ function oppFolderToggle(id) {
 async function oppFolderAdd(parentId) {
   const parent = _oppFolders.find(f => +f.id === +parentId);
   if (!parent || !parent.allows_custom || !oppData || !oppData.id) return;
-  const name = ((await promptDialog({ title: 'New folder in ' + parent.name, message: 'A folder for this deal only.', placeholder: 'Folder name' })) || '').trim();
+  const name = ((await promptDialog({ title: 'New folder in ' + parent.name, message: 'A sub-folder of ' + parent.name + ' for this deal only.', placeholder: 'Folder name' })) || '').trim();
+  if (name && name.toLowerCase() === 'older' && parent.archive_older) { showStatus('Older is kept by Focus itself — earlier files move there on their own', 'error'); return; }
   if (!name) return;
   if (_oppFolders.some(f => +f.parent_id === +parentId && String(f.name).toLowerCase() === name.toLowerCase())) { showStatus('That folder already exists here', 'error'); return; }
   try {
@@ -12455,7 +12567,8 @@ async function oppFilesPicked(list, folderId) {
       message: large.map(x => x.name + ' (' + _fmtBytes(x.size) + ')').join(', ') + (large.length > 1 ? ' are' : ' is') + ' over 10 MB. Large files are slow to upload and download for everyone. Attach anyway?',
       confirmLabel: 'Attach' })) ok = ok.filter(x => x.size <= FILE_WARN_BYTES);
   if (!ok.length) return;
-  const other = _oppFolders.find(f => f.parent_id == null && f.deal_id == null && f.allows_custom && f.active !== false);
+  const mains = _oppFolders.filter(f => f.parent_id == null && f.deal_id == null && f.active !== false);
+  const other = mains.find(f => /^other$/i.test(String(f.name || ''))) || mains.find(f => f.allows_custom && !f.auto_source) || mains.find(f => f.allows_custom);
   const target = folderId || (other && other.id) || '';
   ok.forEach(file => _oppFilesPending.push({ file, folder_id: target ? String(target) : '', note: '', pct: null }));
   _oppFilesQueueRender();
