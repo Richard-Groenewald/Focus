@@ -1051,7 +1051,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
     <button class="btn btn-primary" id="login-setpw-btn" style="display:none;width:100%;justify-content:center;padding:11px;" onclick="submitNewPassword()">Set Password</button>
     <div style="margin-top:8px;">
               <div class="env-label" style="font-size:13px;font-weight:800;letter-spacing:0.08em;color:var(--navy);"></div>
-              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.125 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
+              <div style="font-size:11px;font-weight:700;color:var(--red);">FOCUS v7.10.126 <span class="build-stamp" style="font-weight:600;opacity:0.8;margin-left:4px;"></span></div>
             </div>
     <!-- PWA install: hidden automatically when already running as the installed app -->
     <div id="pwa-install-wrap" style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px;">
@@ -1091,7 +1091,7 @@ tr.pbi-drop-into > td { box-shadow:inset 0 0 0 2px var(--red); }
       </div>
       <div style="margin-top:8px;display:flex;flex-direction:column;gap:3px;align-items:flex-start;">
         <div class="env-label" style="font-size:10px;font-weight:800;letter-spacing:0.08em;color:rgba(255,255,255,0.7);"></div>
-        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.125 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
+        <div style="background:var(--red);color:white;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:0.04em;">FOCUS v7.10.126 <span class="build-stamp" style="font-weight:600;opacity:0.85;margin-left:3px;"></span></div>
       </div>
     </div>
   </aside>
@@ -12505,7 +12505,8 @@ function _slPaint() {
 //    user opens it. Older issued releases are listed there read-only (nothing is copied); older
 //    attached files are MOVED there (folder_id) by `oppFilesArchive`, which runs after every load of
 //    the tab for a user who may upload — so a new upload, a new Issue, or simply opening the tab
-//    files the previous ones. A file that becomes the newest again is moved back to the top;
+//    files the previous ones. A file that becomes the newest again is moved back to the top — unless
+//    someone moved it by hand (attachments.hand_filed, v7.10.126): then it stays where it was put;
 //  · every main folder now offers "+ Folder" (allows_custom on all of them by the SQL; an admin may
 //    untick one) — still one sub level, a deal's own folders under a main folder.
 // Without the SQL (columns absent) nothing is archived and the tab behaves as before.
@@ -12607,10 +12608,16 @@ function _oppArchivePlan(main) {
     return [top, rows.filter(r => !top.includes(r))];
   };
   const fd = x => x.doc_date || x.uploaded_at;   // v7.10.124: an invoice files by its own date
-  const files = oppFiles.filter(x => +x.folder_id === +main.id || (archive && +x.folder_id === +archive.id))
+  const here = oppFiles.filter(x => +x.folder_id === +main.id || (archive && +x.folder_id === +archive.id))
     .sort((a, b) => t(fd(b)) - t(fd(a)) || (+b.id - +a.id));
+  // v7.10.126 (Richard: "moving addendum under proposal files doesn't work"): a file someone moved by hand
+  // (hand_filed) stays where they put it — it is drawn where it sits and the archive pass leaves it alone.
+  // It still counts towards "the newest" / "the latest month", so nothing else is pulled up in its place.
+  const inArchive = x => !!archive && +x.folder_id === +archive.id;
   const docs = main.auto_source === 'Proposals' ? _oppProposalDocs.slice().sort((a, b) => t(b.issued_at) - t(a.issued_at) || (+b.id - +a.id)) : [];
-  const [topFiles, olderFiles] = split(files, fd);
+  const [autoTop, autoOld] = split(here, fd);
+  const topFiles = autoTop.filter(x => !(x.hand_filed && inArchive(x))).concat(autoOld.filter(x => x.hand_filed && !inArchive(x)));
+  const olderFiles = autoOld.filter(x => !(x.hand_filed && !inArchive(x))).concat(autoTop.filter(x => x.hand_filed && inArchive(x)));
   const [topDocs, olderDocs] = split(docs, d => d.issued_at);
   return { on: true, keep, byMonth, archive, topFiles, olderFiles, topDocs, olderDocs };
 }
@@ -12625,8 +12632,8 @@ async function oppFilesArchive() {
   let moved = 0;
   for (const main of _oppFolders.filter(f => f.deal_id == null && f.parent_id == null && f.archive_older)) {
     const plan = _oppArchivePlan(main);
-    const down = plan.olderFiles.filter(x => !plan.archive || +x.folder_id !== +plan.archive.id);
-    const up = plan.archive ? plan.topFiles.filter(x => +x.folder_id === +plan.archive.id) : [];
+    const down = plan.olderFiles.filter(x => !x.hand_filed && (!plan.archive || +x.folder_id !== +plan.archive.id));
+    const up = plan.archive ? plan.topFiles.filter(x => !x.hand_filed && +x.folder_id === +plan.archive.id) : [];
     if (!down.length && !up.length) continue;
     try {
       let archive = plan.archive;
@@ -12671,7 +12678,7 @@ function oppFilesRender() {
   const shownIds = new Set(tree.flatMap(n => [+n.f.id, ...n.kids.map(k => +k.id)]));
   const unfiled = oppFiles.filter(x => !shownIds.has(+x.folder_id));
   const fileRow = (x, indent) => `<div style="display:flex;align-items:center;gap:10px;padding:6px 10px 6px ${indent}px;border-bottom:1px solid var(--border);">
-      <div style="flex:1;min-width:0;"><a href="#" onclick="event.preventDefault(); ${fvCanView(x.file_name, x.mime_type) ? 'oppFileView' : 'oppFileDownload'}(${+x.id})" title="${fvCanView(x.file_name, x.mime_type) ? 'View' : 'Download'}${x.original_name && x.original_name !== x.file_name ? ' — loaded as ' + escAttr(x.original_name) : ''}" style="color:#003057;font-weight:600;">${escHtml(x.file_name)}</a>${x.name_kind === 'generated' ? ' <span style="font-size:10px;font-weight:700;color:#8A6D3B;margin-left:6px;">FOCUS INVOICE</span>' : ''}${x.note ? `<div style="font-size:11px;color:var(--text3);">${escHtml(x.note)}</div>` : ''}</div>
+      <div style="flex:1;min-width:0;"><a href="#" onclick="event.preventDefault(); ${fvCanView(x.file_name, x.mime_type) ? 'oppFileView' : 'oppFileDownload'}(${+x.id})" title="${fvCanView(x.file_name, x.mime_type) ? 'View' : 'Download'}${x.original_name && x.original_name !== x.file_name ? ' — loaded as ' + escAttr(x.original_name) : ''}" style="color:#003057;font-weight:600;">${escHtml(x.file_name)}</a>${x.name_kind === 'generated' ? ' <span style="font-size:10px;font-weight:700;color:#8A6D3B;margin-left:6px;">FOCUS INVOICE</span>' : ''}${x.hand_filed ? ' <span style="font-size:10px;color:var(--text3);margin-left:6px;" title="Moved by hand — Focus leaves it where it was put">filed by hand</span>' : ''}${x.note ? `<div style="font-size:11px;color:var(--text3);">${escHtml(x.note)}</div>` : ''}</div>
       <div style="font-size:12px;color:var(--text2);white-space:nowrap;" title="${x.doc_date ? 'Invoice date ' + x.doc_date + ' · uploaded ' : ''}${x.uploaded_at ? new Date(x.uploaded_at).toLocaleDateString('en-ZA') : ''}">${_fmtBytes(x.size_bytes)} · ${escHtml(who(x.uploaded_by))} · ${x.doc_date ? escHtml(x.doc_date) : x.uploaded_at ? new Date(x.uploaded_at).toLocaleDateString('en-ZA') : '—'}</div>
       ${_oppFileMoving === +x.id
         ? `<select class="form-control" style="width:200px;" onchange="oppFileMove(${+x.id}, this.value)"><option value="">— move to —</option>${_oppFolderOptions(null)}</select><button type="button" class="btn btn-ghost btn-sm" onclick="_oppFileMoving=null; oppFilesRender();">×</button>`
@@ -12806,8 +12813,9 @@ async function oppFolderRemove(id) {
 async function oppFileMove(id, folderId) {
   if (!folderId) return;
   try {
-    await api('attachments', 'PATCH', { folder_id: +folderId }, 'id=eq.' + (+id));
-    const x = oppFiles.find(r => +r.id === +id); if (x) x.folder_id = +folderId;
+    try { await api('attachments', 'PATCH', { folder_id: +folderId, hand_filed: true }, 'id=eq.' + (+id)); }   // v7.10.126: a hand move sticks
+    catch (e) { if (!/hand_filed|PGRST204|42703/.test(String(e.message))) throw e; await api('attachments', 'PATCH', { folder_id: +folderId }, 'id=eq.' + (+id)); }
+    const x = oppFiles.find(r => +r.id === +id); if (x) { x.folder_id = +folderId; x.hand_filed = true; }
     _oppFileMoving = null;
     oppFilesRender();
   } catch (e) { showStatus('Could not move: ' + e.message, 'error'); }
